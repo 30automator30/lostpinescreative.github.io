@@ -5,12 +5,18 @@
 // a password and open the portal. Supabase Auth sends the email itself (the
 // "Invite user" template, through the project's Resend SMTP), so the account
 // stays UNCONFIRMED until they click it. That matters: gw_clients links to an
-// account by email only once the email is confirmed (DeSmit 008), so nobody
-// else can claim the client by typing the owner's address.
+// account by email only once the email is confirmed (DeSmit 008 / 020), so
+// nobody else can claim the client by typing the owner's address.
 //
-//   no account yet          → invite (creates the account, sends "You're invited")
-//   signed up, unconfirmed  → re-send their sign-up confirmation
-//   confirmed account       → nothing to send; they can already sign in
+//   no account yet               → invite (creates the account, sends "You're invited")
+//   unconfirmed account          → delete it, then invite fresh. Never confirm an
+//                                  existing unconfirmed account: whoever signed up
+//                                  may not be the owner, and confirming it would
+//                                  keep THEIR password and hand them the client.
+//                                  Only deleted if it owns nothing (deleting an auth
+//                                  user cascades to gw_clients / dd_projects);
+//                                  otherwise "needs review" and nothing is sent.
+//   confirmed account            → nothing to send; they can already sign in
 //
 // Deploy with Verify JWT ON. Admins only (dd_profiles.is_admin).
 // Injected: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
@@ -81,24 +87,31 @@ Deno.serve(async (req) => {
     const email = String(client.owner_email ?? "").trim().toLowerCase();
     if (!EMAIL_RE.test(email)) return json({ error: "this client has no owner email" }, 400, c);
 
+    // Existing account for this address? (every auth user has a dd_profiles row)
+    const [prof] = await rows(`${REST}/dd_profiles?email=eq.${encodeURIComponent(email)}&select=id`);
+    if (prof) {
+      const id = String(prof.id);
+      const uR = await fetchT(`${AUTH}/admin/users/${id}`, { headers: svc });
+      if (!uR.ok) throw new Error(`admin user ${uR.status}`);
+      const u = await uR.json();
+      if (u?.email_confirmed_at) return json({ ok: true, status: "has_account" }, 200, c);
+      const [owns, projects] = await Promise.all([
+        rows(`${REST}/gw_clients?owner_id=eq.${id}&select=id&limit=1`),
+        rows(`${REST}/dd_projects?customer_id=eq.${id}&select=id&limit=1`),
+      ]);
+      if (owns.length || projects.length) {
+        return json({ error: "an unconfirmed account with this email already owns records — check it in Supabase before inviting" }, 409, c);
+      }
+      const del = await fetchT(`${AUTH}/admin/users/${id}`, { method: "DELETE", headers: svc });
+      if (!del.ok) throw new Error(`delete unconfirmed ${del.status}`);
+    }
+
     const inv = await fetchT(`${AUTH}/invite?redirect_to=${encodeURIComponent(PORTAL_URL)}`, {
       method: "POST", headers: svc, body: JSON.stringify({ email }),
     });
     if (inv.ok) return json({ ok: true, status: "invited" }, 200, c);
-    if (inv.status !== 422) {
-      console.error("invite failed", inv.status);
-      return json({ error: inv.status === 429 ? "too many emails just now — try again in a minute" : "couldn't send the invite" }, 502, c);
-    }
-
-    // 422: an account already exists for this address.
-    const re = await fetchT(`${AUTH}/resend?redirect_to=${encodeURIComponent(PORTAL_URL)}`, {
-      method: "POST", headers: svc, body: JSON.stringify({ type: "signup", email }),
-    });
-    if (re.ok) return json({ ok: true, status: "confirmation_resent" }, 200, c);
-    // Resend refuses an already-confirmed address: they can just sign in.
-    if (re.status === 400 || re.status === 422) return json({ ok: true, status: "has_account" }, 200, c);
-    console.error("resend failed", re.status);
-    return json({ error: re.status === 429 ? "too many emails just now — try again in a minute" : "couldn't send the email" }, 502, c);
+    console.error("invite failed", inv.status);
+    return json({ error: inv.status === 429 ? "too many emails just now — try again in a minute" : "couldn't send the invite" }, 502, c);
   } catch (e) {
     console.error("gw-invite error", String(e));
     return json({ error: "temporarily unavailable" }, 503, c);

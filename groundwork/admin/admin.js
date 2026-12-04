@@ -182,14 +182,14 @@ $("new-save").addEventListener("click", async () => {
   let owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email);
   if (!owner) { await loadProfiles(); owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email); }
   const btn = $("new-save"); btn.disabled = true;
-  // owner_id links now if they have an account, otherwise on their first sign-in
-  // (owner_email match handles access until then).
+  // owner_id links now if they have a CONFIRMED account (the database drops an unconfirmed
+  // one, 020), otherwise when they confirm (owner_email match handles access until then).
   const { data: made, error } = await sb.from("gw_clients").insert({ owner_id: owner ? owner.id : null, owner_email: email, business_name: biz, contact_email: email, care_plan: $("n-plan").value, status: "onboarding" }).select("id").single();
   btn.disabled = false;
   if (error) { $("new-error").textContent = error.message; return; }
   $("new-modal").classList.remove("show"); loadClients();
   // gw-invite decides from the saved row: a profile can belong to an unconfirmed sign-up,
-  // which the database won't link, and that person still needs their confirmation email.
+  // which the database won't link; gw-invite replaces it with a fresh invite.
   if ($("n-invite").checked) sendInvite(made.id, "Client created. ");
   else toast("Client created.", "ok");
 });
@@ -197,7 +197,6 @@ $("new-save").addEventListener("click", async () => {
 /* ---------- portal invite (gw-invite: Supabase sends it, account stays unconfirmed until they click) ---------- */
 const INVITE_MSG = {
   invited: "Invite sent.",
-  confirmation_resent: "They'd already signed up — sent their confirmation email again.",
   has_account: "They already have an account; they can sign in now.",
   linked: "They're already linked to this client.",
 };

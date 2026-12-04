@@ -95,3 +95,27 @@ begin
 end; $$;
 revoke all on function public.gw_inquiry_claim(int, int) from public, anon, authenticated;
 grant execute on function public.gw_inquiry_claim(int, int) to service_role;
+
+-- 4) Don't depend on the next visitor: every 15 minutes the database calls
+-- gw-inquiry-ack itself, so a lead whose studio alert failed (Resend down, a
+-- dropped browser request) is retried for up to 24 hours (the function's window).
+-- Leads saved before this feature existed are marked handled once, so they
+-- don't get a late receipt. Requires pg_cron and pg_net; skipped without them.
+update public.gw_inquiries set acked_at = created_at
+ where acked_at is null and created_at < timestamptz '2026-12-04 21:04:35+00';
+
+do $$
+begin
+  if to_regclass('cron.job') is null or to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then
+    raise notice 'pg_cron / pg_net not enabled: gw-inquiry-ack sweep not scheduled';
+    return;
+  end if;
+  -- Scheduling by name replaces an existing job of the same name.
+  perform cron.schedule('gw-inquiry-ack-sweep', '*/15 * * * *', $job$
+    select net.http_post(
+      url := 'https://ekogelnbhggyrychfrta.supabase.co/functions/v1/gw-inquiry-ack',
+      body := '{}'::jsonb,
+      headers := jsonb_build_object('Content-Type', 'application/json', 'Origin', 'https://lostpinescreative.com'))
+  $job$);
+end;
+$$;
