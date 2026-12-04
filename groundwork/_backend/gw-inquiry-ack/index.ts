@@ -12,7 +12,8 @@
 //   3) emails the prospect a fixed "we got your request" note. Nothing the
 //      visitor typed goes into that email, so the form can't be used to send
 //      someone else a message, and one address gets at most one per day.
-// A failed studio alert clears the claim, so the next call (or the sweep) retries it.
+// A studio alert that fails clears the claim, so the next call (or the sweep)
+// retries it, unless Resend rejected that message as invalid (400/422).
 // Every claimed row counts toward RL_INQUIRY_DAY (default 40) per day: a bot
 // filling the form can't turn it into an email flood (rows are still saved).
 //
@@ -108,21 +109,29 @@ async function setAcked(id: string, value: string | null): Promise<void> {
   });
   if (!r.ok) throw new Error(`release ${r.status}`);
 }
-// false on any failure, thrown (network, timeout) or not, so the caller can release its claim.
-async function sendMail(to: string, subject: string, html: string, replyTo: string): Promise<boolean> {
+// "bad": Resend rejected this message itself (400/422 validation), so retrying would fail forever.
+// "retry": anything else (network, timeout, 429, 5xx, and 401/403 = our key or domain
+// setup, which must not silently drop leads).
+type Sent = "ok" | "retry" | "bad";
+async function sendMail(to: string, subject: string, html: string, replyTo: string | null): Promise<Sent> {
   try {
     const r = await fetchT("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to: [to], reply_to: [replyTo], subject, html }),
+      body: JSON.stringify({ from: FROM, to: [to], ...(replyTo ? { reply_to: [replyTo] } : {}), subject, html }),
     });
-    if (!r.ok) console.error("resend failed", r.status);
-    return r.ok;
+    if (r.ok) return "ok";
+    console.error("resend failed", r.status);
+    return r.status === 400 || r.status === 422 ? "bad" : "retry";
   } catch (e) {
     console.error("resend error", String(e));
-    return false;
+    return "retry";
   }
 }
+
+// The public form only loosely checks addresses; anything odd is not used as a
+// recipient or reply-to (the studio alert still goes out, without reply-to).
+const SAFE_EMAIL = /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
 Deno.serve(async (req) => {
   const c = cors(req.headers.get("origin"));
@@ -135,12 +144,16 @@ Deno.serve(async (req) => {
     for (let i = 0; i < 5; i++) {
       const r = await claimNext();
       if (!r) break;
-      // Only a failed studio alert releases the claim; a retry would re-send the alert otherwise.
-      if (!(await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r), r.email))) {
+      const addr = SAFE_EMAIL.test(String(r.email).trim()) ? String(r.email).trim() : null;
+      const alert = await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r), addr);
+      if (alert === "retry") {
+        // Transient: release the claim and stop; the next call or the sweep retries it.
         await setAcked(r.id, null).catch(() => {});
-        break; // email is failing: stop here, the next call retries this lead
+        break;
       }
-      if (!r.repeat) await sendMail(r.email, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
+      // "bad" keeps the claim: this row can never send, and it must not block the leads
+      // behind it. It is still saved and listed in Groundwork admin.
+      if (alert === "ok" && addr && !r.repeat) await sendMail(addr, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
     }
     return json({ ok: true }, 200, c); // say nothing about what was sent: the caller is anonymous
   } catch (e) {
