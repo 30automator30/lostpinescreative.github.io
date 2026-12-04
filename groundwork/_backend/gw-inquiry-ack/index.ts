@@ -2,7 +2,8 @@
 // Groundwork — gw-inquiry-ack (Supabase Edge Function)
 //
 // The public audit form saves a gw_inquiries row with the anon key, then calls
-// this with no body. It picks up recent rows that haven't been answered yet and,
+// this with no body; a pg_cron job (020) also calls it every 15 minutes.
+// It picks up recent rows that haven't been answered yet and,
 // for each one:
 //   1) claims it in the database (gw_inquiry_claim: one call at a time, daily cap
 //      and per-address check included), so a row is never emailed twice and the
@@ -11,7 +12,7 @@
 //   3) emails the prospect a fixed "we got your request" note. Nothing the
 //      visitor typed goes into that email, so the form can't be used to send
 //      someone else a message, and one address gets at most one per day.
-// A failed studio alert clears the claim, so the next call retries it.
+// A failed studio alert clears the claim, so the next call (or the sweep) retries it.
 // Every claimed row counts toward RL_INQUIRY_DAY (default 40) per day: a bot
 // filling the form can't turn it into an email flood (rows are still saved).
 //
@@ -25,7 +26,7 @@ const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const FROM = Deno.env.get("INVITE_FROM") ?? "Lost Pines Creative <noreply@lostpinescreative.com>";
 const STUDIO = Deno.env.get("STUDIO_NOTIFY_EMAIL") ?? "ddesmit@lostpinescreative.com";
 const MAX_DAY = Number(Deno.env.get("RL_INQUIRY_DAY") ?? "40");
-const WINDOW_MIN = 30; // only rows this fresh are picked up
+const WINDOW_MIN = 24 * 60; // leads this fresh are picked up (and retried by the 15-minute sweep, 020)
 const T_EXT = 8000;
 
 const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ??
