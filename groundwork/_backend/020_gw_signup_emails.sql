@@ -36,17 +36,19 @@ create index if not exists gw_inquiries_unacked_idx on public.gw_inquiries (crea
 create index if not exists gw_inquiries_acked_idx on public.gw_inquiries (acked_at)
   where acked_at is not null;
 
--- 2) A client links only to a CONFIRMED account.
--- The admin "New client" form fills owner_id from dd_profiles, and unconfirmed
--- sign-ups have a profile too, so someone who signed up first with a client's
--- address (never confirming it) would be handed the client. Server-side rule:
--- an owner_id pointing at an unconfirmed account is dropped (DeSmit 008 links
--- it when they confirm), and a confirmed account with the owner email links now.
+-- 2) A client links only to a CONFIRMED account that holds its owner email now.
+-- Unconfirmed sign-ups have a profile too, and a profile's email is only the
+-- sign-up address (stale after an email change), so an owner_id taken from
+-- dd_profiles could hand the client to the wrong account. Server-side rule: an
+-- owner_id pointing at an unconfirmed account, or at one whose current email
+-- isn't owner_email, is dropped (DeSmit 008 links it when the right one confirms),
+-- and a confirmed account with the owner email links now.
 create or replace function public.gw_clients_owner_confirmed()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.owner_id is not null and not exists (
-       select 1 from auth.users u where u.id = new.owner_id and u.email_confirmed_at is not null) then
+       select 1 from auth.users u where u.id = new.owner_id and u.email_confirmed_at is not null
+          and (coalesce(new.owner_email, '') = '' or lower(u.email) = lower(new.owner_email))) then
     new.owner_id := null;
   end if;
   if new.owner_id is null and coalesce(new.owner_email, '') <> '' then
@@ -132,3 +134,18 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.gw_auth_user_by_email(text) from public, anon, authenticated;
 grant execute on function public.gw_auth_user_by_email(text) to service_role;
+
+-- 6) gw-invite replaces an unconfirmed account with a fresh invite. The checks
+-- and the delete are one statement: if they confirm first (DeSmit 008 then links
+-- their clients), the row no longer matches and nothing is deleted, so accepting
+-- a link can never cascade-delete their clients. Returns the id if deleted.
+create or replace function public.gw_delete_unconfirmed_user(p_id uuid)
+returns uuid language sql security definer set search_path = '' as $$
+  delete from auth.users u
+   where u.id = p_id and u.email_confirmed_at is null
+     and not exists (select 1 from public.gw_clients c where c.owner_id = u.id)
+     and not exists (select 1 from public.dd_projects p where p.customer_id = u.id)
+  returning u.id;
+$$;
+revoke all on function public.gw_delete_unconfirmed_user(uuid) from public, anon, authenticated;
+grant execute on function public.gw_delete_unconfirmed_user(uuid) to service_role;

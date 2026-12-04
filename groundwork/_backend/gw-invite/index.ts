@@ -13,9 +13,10 @@
 //                                  existing unconfirmed account: whoever signed up
 //                                  may not be the owner, and confirming it would
 //                                  keep THEIR password and hand them the client.
-//                                  Only deleted if it owns nothing (deleting an auth
-//                                  user cascades to gw_clients / dd_projects);
-//                                  otherwise "needs review" and nothing is sent.
+//                                  Only deleted if it is still unconfirmed and owns
+//                                  nothing, checked in the same statement (020 §6;
+//                                  deleting an auth user cascades to gw_clients /
+//                                  dd_projects); otherwise 409 and nothing is sent.
 //   confirmed account            → nothing to send; they can already sign in
 //
 // Deploy with Verify JWT ON. Admins only (dd_profiles.is_admin).
@@ -98,15 +99,14 @@ Deno.serve(async (req) => {
       const id = acct.id;
       if (!UUID.test(id)) throw new Error("lookup returned a bad id");
       if (acct.confirmed) return json({ ok: true, status: "has_account" }, 200, c);
-      const [owns, projects] = await Promise.all([
-        rows(`${REST}/gw_clients?owner_id=eq.${id}&select=id&limit=1`),
-        rows(`${REST}/dd_projects?customer_id=eq.${id}&select=id&limit=1`),
-      ]);
-      if (owns.length || projects.length) {
-        return json({ error: "an unconfirmed account with this email already owns records — check it in Supabase before inviting" }, 409, c);
-      }
-      const del = await fetchT(`${AUTH}/admin/users/${id}`, { method: "DELETE", headers: svc });
+      // Checks and delete in one statement (020 §6): if they confirm meanwhile, nothing is deleted.
+      const del = await fetchT(`${REST}/rpc/gw_delete_unconfirmed_user`, {
+        method: "POST", headers: svc, body: JSON.stringify({ p_id: id }),
+      });
       if (!del.ok) throw new Error(`delete unconfirmed ${del.status}`);
+      if (!(await del.json())) {
+        return json({ error: "this account just confirmed or already owns records — reload and check it before inviting" }, 409, c);
+      }
     }
 
     const inv = await fetchT(`${AUTH}/invite?redirect_to=${encodeURIComponent(PORTAL_URL)}`, {
