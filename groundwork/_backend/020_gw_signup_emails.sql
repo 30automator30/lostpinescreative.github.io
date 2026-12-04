@@ -62,3 +62,36 @@ drop trigger if exists gw_clients_owner_confirmed on public.gw_clients;
 create trigger gw_clients_owner_confirmed
   before insert or update of owner_id, owner_email on public.gw_clients
   for each row execute function public.gw_clients_owner_confirmed();
+
+-- 3) Claim the next lead to email, with the limits enforced in one step.
+-- gw-inquiry-ack calls this once per email it may send. One call at a time
+-- (advisory lock), so overlapping calls can't both pass the daily cap or both
+-- think an address hasn't had its reply yet. Returns nothing when there is no
+-- fresh lead or the day's cap (p_max claims in 24h) is reached; otherwise
+-- stamps acked_at on the oldest fresh lead and returns it, with repeat = true
+-- when that address already had a claim in the last 24h (no second receipt).
+create or replace function public.gw_inquiry_claim(p_max int, p_window_min int default 30)
+returns table (id uuid, name text, email text, phone text, business_name text, message text, repeat boolean)
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  r public.gw_inquiries%rowtype;
+begin
+  perform pg_advisory_xact_lock(hashtext('gw_inquiry_claim'));
+  if (select count(*) from public.gw_inquiries i where i.acked_at >= now() - interval '1 day') >= p_max then
+    return;
+  end if;
+  select * into r from public.gw_inquiries i
+   where i.kind = 'audit' and i.acked_at is null
+     and i.created_at >= now() - make_interval(mins => p_window_min)
+   order by i.created_at
+   limit 1;
+  if not found then return; end if;
+  update public.gw_inquiries i set acked_at = now() where i.id = r.id;
+  return query select r.id, r.name, r.email, r.phone, r.business_name, r.message,
+    exists (select 1 from public.gw_inquiries i
+             where i.id <> r.id and i.acked_at >= now() - interval '1 day'
+               and lower(trim(i.email)) = lower(trim(r.email)));
+end; $$;
+revoke all on function public.gw_inquiry_claim(int, int) from public, anon, authenticated;
+grant execute on function public.gw_inquiry_claim(int, int) to service_role;

@@ -4,8 +4,9 @@
 // The public audit form saves a gw_inquiries row with the anon key, then calls
 // this with no body. It picks up recent rows that haven't been answered yet and,
 // for each one:
-//   1) claims it by stamping acked_at (only if still empty), so a row is never
-//      emailed twice, however often or by whom this is called;
+//   1) claims it in the database (gw_inquiry_claim: one call at a time, daily cap
+//      and per-address check included), so a row is never emailed twice and the
+//      limits hold however often or by whom this is called;
 //   2) emails the studio the lead (reply goes straight to the prospect);
 //   3) emails the prospect a fixed "we got your request" note. Nothing the
 //      visitor typed goes into that email, so the form can't be used to send
@@ -90,23 +91,21 @@ function studioHtml(r: Row): string {
 <a href="https://lostpinescreative.com/groundwork/admin/" style="color:#7dd3a8;font-size:14px">Open Groundwork admin &rarr;</a>`);
 }
 
-async function rows<T>(url: string): Promise<T[]> {
-  const r = await fetchT(url, { headers: svc });
-  if (!r.ok) throw new Error(`rest ${r.status}`);
-  const d = await r.json();
-  return Array.isArray(d) ? d : [];
-}
-async function count(filter: string): Promise<number> {
-  const r = await fetchT(`${REST}/gw_inquiries?select=id&${filter}`, { headers: { ...svc, Prefer: "count=exact", Range: "0-0" } });
-  if (!r.ok) throw new Error(`count ${r.status}`); // fail closed: no email if we can't count
-  return Number((r.headers.get("content-range") ?? "*/0").split("/")[1] || "0") || 0;
-}
-async function setAcked(id: string, value: string | null, onlyIfNull: boolean): Promise<boolean> {
-  const r = await fetchT(`${REST}/gw_inquiries?id=eq.${id}${onlyIfNull ? "&acked_at=is.null" : ""}&select=id`, {
-    method: "PATCH", headers: { ...svc, Prefer: "return=representation" }, body: JSON.stringify({ acked_at: value }),
+// Claims the next fresh lead in the database, cap and per-address check included
+// (gw_inquiry_claim, migration 020), so overlapping calls can't both pass a limit.
+async function claimNext(): Promise<(Row & { repeat: boolean }) | null> {
+  const r = await fetchT(`${REST}/rpc/gw_inquiry_claim`, {
+    method: "POST", headers: svc, body: JSON.stringify({ p_max: MAX_DAY, p_window_min: WINDOW_MIN }),
   });
-  if (!r.ok) throw new Error(`claim ${r.status}`);
-  return ((await r.json()) as unknown[]).length > 0;
+  if (!r.ok) throw new Error(`claim ${r.status}`); // fail closed: no email if we can't claim
+  const d = await r.json();
+  return Array.isArray(d) && d.length ? d[0] : null;
+}
+async function setAcked(id: string, value: string | null): Promise<void> {
+  const r = await fetchT(`${REST}/gw_inquiries?id=eq.${id}`, {
+    method: "PATCH", headers: { ...svc, Prefer: "return=minimal" }, body: JSON.stringify({ acked_at: value }),
+  });
+  if (!r.ok) throw new Error(`release ${r.status}`);
 }
 // false on any failure, thrown (network, timeout) or not, so the caller can release its claim.
 async function sendMail(to: string, subject: string, html: string, replyTo: string): Promise<boolean> {
@@ -132,26 +131,15 @@ Deno.serve(async (req) => {
   if (!RESEND_KEY) return json({ error: "email not configured" }, 500, c);
 
   try {
-    const since = encodeURIComponent(new Date(Date.now() - WINDOW_MIN * 60_000).toISOString());
-    const dayAgo = encodeURIComponent(new Date(Date.now() - 86_400_000).toISOString());
-    const pending = await rows<Row>(`${REST}/gw_inquiries?select=id,name,email,phone,business_name,message` +
-      `&kind=eq.audit&acked_at=is.null&created_at=gte.${since}&order=created_at.asc&limit=5`);
-    for (const r of pending) {
-      if (await count(`acked_at=gte.${dayAgo}`) >= MAX_DAY) break;
-      // Has this address already had its reply today? (checked before our own claim)
-      // Exact, case-insensitive compare in code: no LIKE pattern, so _ % * in addresses are literal.
-      // At most MAX_DAY rows are acknowledged a day, so this list stays small.
-      const addr = String(r.email).trim().toLowerCase();
-      const today = await rows<{ email: string }>(`${REST}/gw_inquiries?select=email&acked_at=gte.${dayAgo}&limit=${MAX_DAY + 5}`);
-      const repeat = today.some((t) => String(t.email).trim().toLowerCase() === addr);
-      if (!(await setAcked(r.id, new Date().toISOString(), true))) continue; // another call has it
-
+    for (let i = 0; i < 5; i++) {
+      const r = await claimNext();
+      if (!r) break;
       // Only a failed studio alert releases the claim; a retry would re-send the alert otherwise.
       if (!(await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r), r.email))) {
-        await setAcked(r.id, null, false).catch(() => {});
-        continue;
+        await setAcked(r.id, null).catch(() => {});
+        break; // email is failing: stop here, the next call retries this lead
       }
-      if (!repeat) await sendMail(r.email, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
+      if (!r.repeat) await sendMail(r.email, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
     }
     return json({ ok: true }, 200, c); // say nothing about what was sent: the caller is anonymous
   } catch (e) {
