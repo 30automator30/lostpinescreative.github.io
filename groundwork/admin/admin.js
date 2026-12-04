@@ -188,7 +188,9 @@ $("new-save").addEventListener("click", async () => {
   btn.disabled = false;
   if (error) { $("new-error").textContent = error.message; return; }
   $("new-modal").classList.remove("show"); loadClients();
-  if ($("n-invite").checked && !owner) sendInvite(made.id, "Client created. ");
+  // gw-invite decides from the saved row: a profile can belong to an unconfirmed sign-up,
+  // which the database won't link, and that person still needs their confirmation email.
+  if ($("n-invite").checked) sendInvite(made.id, "Client created. ");
   else toast("Client created.", "ok");
 });
 
