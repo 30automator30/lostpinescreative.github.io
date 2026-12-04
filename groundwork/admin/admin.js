@@ -179,12 +179,10 @@ $("new-modal").addEventListener("click", (e) => { if (e.target === $("new-modal"
 $("new-save").addEventListener("click", async () => {
   const email = $("n-email").value.trim().toLowerCase(), biz = $("n-biz").value.trim();
   if (!email || !biz) { $("new-error").textContent = "Owner email and business name are required."; return; }
-  let owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email);
-  if (!owner) { await loadProfiles(); owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email); }
   const btn = $("new-save"); btn.disabled = true;
-  // owner_id links now if they have a CONFIRMED account (the database drops an unconfirmed
-  // one, 020), otherwise when they confirm (owner_email match handles access until then).
-  const { data: made, error } = await sb.from("gw_clients").insert({ owner_id: owner ? owner.id : null, owner_email: email, business_name: biz, contact_email: email, care_plan: $("n-plan").value, status: "onboarding" }).select("id").single();
+  // The database links owner_id from auth.users: now if a CONFIRMED account holds this email
+  // (020), otherwise when one confirms (DeSmit 008).
+  const { data: made, error } = await sb.from("gw_clients").insert({ owner_id: null, owner_email: email, business_name: biz, contact_email: email, care_plan: $("n-plan").value, status: "onboarding" }).select("id").single();
   btn.disabled = false;
   if (error) { $("new-error").textContent = error.message; return; }
   $("new-modal").classList.remove("show"); loadClients();
