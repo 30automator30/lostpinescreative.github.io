@@ -1361,6 +1361,8 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
                 body: JSON.stringify(payload)
             });
             if (!res.ok) throw new Error('HTTP ' + res.status);
+            // Emails the prospect a receipt and the studio the lead; the request is already saved.
+            fetch(URL_ + '/functions/v1/gw-inquiry-ack', { method: 'POST', headers: { apikey: KEY } }).catch(function () {});
             await flows;
             finish();
         } catch (err) {

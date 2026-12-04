@@ -39,6 +39,7 @@ Deno.test("app hand-off carries the token untouched; recovery opens the set-pass
     "https://lostpinescreative.com/auth/app?token_hash=abc123&type=recovery");
   assertEquals(webUrl(O + "/groundwork/portal/#old", "recovery"), O + "/groundwork/portal/#lpc-recovery");
   assertEquals(webUrl(O + "/groundwork/portal/", "magiclink"), O + "/groundwork/portal/");
+  assertEquals(webUrl(O + "/groundwork/portal/", "invite"), O + "/groundwork/portal/#lpc-recovery");
 });
 
 Deno.test("malformed links are rejected", () => {
