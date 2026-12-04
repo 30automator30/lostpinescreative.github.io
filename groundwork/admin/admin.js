@@ -171,7 +171,7 @@ $("wn-save").addEventListener("click", async () => {
 
 /* ---------- new client ---------- */
 $("new-client").addEventListener("click", () => {
-  ["n-email", "n-biz"].forEach((k) => ($(k).value = "")); $("n-plan").value = "none"; $("new-error").textContent = "";
+  ["n-email", "n-biz"].forEach((k) => ($(k).value = "")); $("n-plan").value = "none"; $("new-error").textContent = ""; $("n-invite").checked = true;
   $("new-modal").classList.add("show");
 });
 $("new-cancel").addEventListener("click", () => $("new-modal").classList.remove("show"));
@@ -179,15 +179,39 @@ $("new-modal").addEventListener("click", (e) => { if (e.target === $("new-modal"
 $("new-save").addEventListener("click", async () => {
   const email = $("n-email").value.trim().toLowerCase(), biz = $("n-biz").value.trim();
   if (!email || !biz) { $("new-error").textContent = "Owner email and business name are required."; return; }
-  let owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email);
-  if (!owner) { await loadProfiles(); owner = Object.values(profiles).find((p) => (p.email || "").toLowerCase() === email); }
   const btn = $("new-save"); btn.disabled = true;
-  // owner_id links now if they have an account, otherwise on their first sign-in
-  // (owner_email match handles access until then).
-  const { error } = await sb.from("gw_clients").insert({ owner_id: owner ? owner.id : null, owner_email: email, business_name: biz, contact_email: email, care_plan: $("n-plan").value, status: "onboarding" });
+  // The database links owner_id from auth.users: now if a CONFIRMED account holds this email
+  // (020), otherwise when one confirms (DeSmit 008).
+  const { data: made, error } = await sb.from("gw_clients").insert({ owner_id: null, owner_email: email, business_name: biz, contact_email: email, care_plan: $("n-plan").value, status: "onboarding" }).select("id").single();
   btn.disabled = false;
   if (error) { $("new-error").textContent = error.message; return; }
-  $("new-modal").classList.remove("show"); toast("Client created.", "ok"); loadClients();
+  $("new-modal").classList.remove("show"); loadClients();
+  // gw-invite decides from the saved row: a profile can belong to an unconfirmed sign-up,
+  // which the database won't link; gw-invite replaces it with a fresh invite.
+  if ($("n-invite").checked) sendInvite(made.id, "Client created. ");
+  else toast("Client created.", "ok");
+});
+
+/* ---------- portal invite (gw-invite: Supabase sends it, account stays unconfirmed until they click) ---------- */
+const INVITE_MSG = {
+  invited: "Invite sent.",
+  has_account: "They already have an account; they can sign in now.",
+  linked: "They're already linked to this client.",
+};
+async function sendInvite(clientId, prefix = "") {
+  const { data, error } = await sb.functions.invoke("gw-invite", { body: { client_id: clientId } });
+  if (error || !data || !data.ok) {
+    let msg = "Couldn't send the invite.";
+    try { msg = (await error.context.json()).error || msg; } catch { /* keep the default */ }
+    toast(prefix + msg, "err"); return;
+  }
+  toast(prefix + (INVITE_MSG[data.status] || "Done."), "ok");
+}
+$("cd-invite").addEventListener("click", async () => {
+  if (!current) return;
+  const b = $("cd-invite"); b.disabled = true;
+  await sendInvite(current.id);
+  b.disabled = false;
 });
 
 /* ---------- client detail ---------- */
@@ -200,6 +224,7 @@ async function openClient(id) {
   showView("view-client");
   $("cd-title").textContent = c.business_name;
   $("cd-owner").textContent = clientEmail(c) + (c.owner_id ? "" : " · pending first sign-in");
+  $("cd-invite").hidden = !!c.owner_id;
   $("cd-biz").value = c.business_name || ""; $("cd-email").value = c.contact_email || "";
   $("cd-plan").value = c.care_plan || "none"; $("cd-status").value = c.status || "onboarding";
   $("cd-phone").value = c.phone || ""; $("cd-error").textContent = "";
