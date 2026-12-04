@@ -6,11 +6,29 @@
 -- pings the gw-inquiry-ack edge function, which emails the prospect a fixed
 -- "we got it" note and emails the studio the lead. acked_at is the claim, so
 -- each row is emailed at most once however often the function is called.
--- (A visitor who sets acked_at on insert only skips their own reply.)
 -- Requires 001, 003 and DeSmit 008.
 -- ============================================================
 
 alter table public.gw_inquiries add column if not exists acked_at timestamptz;
+
+-- The public form may not set acked_at: claimed rows count toward the daily
+-- email cap, so pre-acknowledged rows could switch off replies for everyone.
+-- (Same rule as 003, plus acked_at is null.)
+drop policy if exists gw_inquiries_public_insert on public.gw_inquiries;
+create policy gw_inquiries_public_insert on public.gw_inquiries
+  for insert
+  to anon, authenticated
+  with check (
+    status = 'new'
+    and kind = 'audit'
+    and acked_at is null
+    and char_length(coalesce(name, ''))          between 1 and 120
+    and char_length(coalesce(email, ''))         between 3 and 160
+    and email like '%_@_%.__%'
+    and char_length(coalesce(business_name, '')) <= 160
+    and char_length(coalesce(phone, ''))         <= 40
+    and char_length(coalesce(message, ''))       <= 2000
+  );
 
 -- The function looks for recent unacknowledged rows and counts the day's sends.
 create index if not exists gw_inquiries_unacked_idx on public.gw_inquiries (created_at)

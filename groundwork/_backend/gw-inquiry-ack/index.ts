@@ -108,14 +108,20 @@ async function setAcked(id: string, value: string | null, onlyIfNull: boolean): 
   if (!r.ok) throw new Error(`claim ${r.status}`);
   return ((await r.json()) as unknown[]).length > 0;
 }
+// false on any failure, thrown (network, timeout) or not, so the caller can release its claim.
 async function sendMail(to: string, subject: string, html: string, replyTo: string): Promise<boolean> {
-  const r = await fetchT("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: FROM, to: [to], reply_to: [replyTo], subject, html }),
-  });
-  if (!r.ok) console.error("resend failed", r.status);
-  return r.ok;
+  try {
+    const r = await fetchT("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: FROM, to: [to], reply_to: [replyTo], subject, html }),
+    });
+    if (!r.ok) console.error("resend failed", r.status);
+    return r.ok;
+  } catch (e) {
+    console.error("resend error", String(e));
+    return false;
+  }
 }
 
 Deno.serve(async (req) => {
@@ -133,8 +139,11 @@ Deno.serve(async (req) => {
     for (const r of pending) {
       if (await count(`acked_at=gte.${dayAgo}`) >= MAX_DAY) break;
       // Has this address already had its reply today? (checked before our own claim)
-      const addr = encodeURIComponent(String(r.email).trim().toLowerCase().replace(/[%_*,()]/g, ""));
-      const repeat = (await count(`acked_at=gte.${dayAgo}&email=ilike.${addr}`)) > 0;
+      // Exact, case-insensitive compare in code: no LIKE pattern, so _ % * in addresses are literal.
+      // At most MAX_DAY rows are acknowledged a day, so this list stays small.
+      const addr = String(r.email).trim().toLowerCase();
+      const today = await rows<{ email: string }>(`${REST}/gw_inquiries?select=email&acked_at=gte.${dayAgo}&limit=${MAX_DAY + 5}`);
+      const repeat = today.some((t) => String(t.email).trim().toLowerCase() === addr);
       if (!(await setAcked(r.id, new Date().toISOString(), true))) continue; // another call has it
 
       // Only a failed studio alert releases the claim; a retry would re-send the alert otherwise.
