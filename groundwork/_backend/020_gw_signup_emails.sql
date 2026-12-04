@@ -119,3 +119,16 @@ begin
   $job$);
 end;
 $$;
+
+-- 5) Who holds this email in Auth? gw-invite asks this rather than dd_profiles,
+-- whose email is only the sign-up address and goes stale after an email change.
+create or replace function public.gw_auth_user_by_email(p_email text)
+returns table (id uuid, confirmed boolean)
+language sql stable security definer set search_path = '' as $$
+  select u.id, u.email_confirmed_at is not null
+    from auth.users u
+   where lower(u.email) = lower(trim(p_email))
+   limit 1;
+$$;
+revoke all on function public.gw_auth_user_by_email(text) from public, anon, authenticated;
+grant execute on function public.gw_auth_user_by_email(text) to service_role;

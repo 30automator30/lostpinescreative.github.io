@@ -87,14 +87,17 @@ Deno.serve(async (req) => {
     const email = String(client.owner_email ?? "").trim().toLowerCase();
     if (!EMAIL_RE.test(email)) return json({ error: "this client has no owner email" }, 400, c);
 
-    // Existing account for this address? (every auth user has a dd_profiles row)
-    const [prof] = await rows(`${REST}/dd_profiles?email=eq.${encodeURIComponent(email)}&select=id`);
-    if (prof) {
-      const id = String(prof.id);
-      const uR = await fetchT(`${AUTH}/admin/users/${id}`, { headers: svc });
-      if (!uR.ok) throw new Error(`admin user ${uR.status}`);
-      const u = await uR.json();
-      if (u?.email_confirmed_at) return json({ ok: true, status: "has_account" }, 200, c);
+    // Existing account for this address? Asked of auth.users itself (020): the
+    // dd_profiles email is the sign-up address and goes stale after an email change.
+    const lr = await fetchT(`${REST}/rpc/gw_auth_user_by_email`, {
+      method: "POST", headers: svc, body: JSON.stringify({ p_email: email }),
+    });
+    if (!lr.ok) throw new Error(`lookup ${lr.status}`);
+    const [acct] = (await lr.json()) as Array<{ id: string; confirmed: boolean }>;
+    if (acct) {
+      const id = acct.id;
+      if (!UUID.test(id)) throw new Error("lookup returned a bad id");
+      if (acct.confirmed) return json({ ok: true, status: "has_account" }, 200, c);
       const [owns, projects] = await Promise.all([
         rows(`${REST}/gw_clients?owner_id=eq.${id}&select=id&limit=1`),
         rows(`${REST}/dd_projects?customer_id=eq.${id}&select=id&limit=1`),
