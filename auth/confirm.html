@@ -74,9 +74,9 @@
           if (error) {
             show("This link has expired or was already used",
               "Links work once and expire after an hour. Sign in, or request a new email.", dest.url, "Back to sign in");
-          } else if (link.type === "recovery" && dest.url === location.origin + "/") {
+          } else if ((link.type === "recovery" || link.type === "invite") && dest.url === location.origin + "/") {
             // No portal to send them to (e.g. an app reset before the email templates were
-            // switched): let them choose the new password right here.
+            // switched, or an invite without a redirect): let them choose a password right here.
             show("Set a new password", "Choose a new password for your Lost Pines account.");
             const form = $("setpw");
             form.hidden = false;

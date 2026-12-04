@@ -41,10 +41,10 @@ export function appUrl(appTarget, tokenHash, type) {
   return appTarget + sep + "token_hash=" + encodeURIComponent(tokenHash) + "&type=" + encodeURIComponent(type);
 }
 
-/** After a web reset-password link, the portal opens its "set a new password" view. */
+/** After a web reset-password or invite link, the portal opens its "set a new password" view. */
 export function webUrl(target, type) {
   const u = target.split("#")[0];
-  return type === "recovery" ? u + "#lpc-recovery" : u;
+  return type === "recovery" || type === "invite" ? u + "#lpc-recovery" : u;
 }
 
 /** Parse the query string; null when the link is malformed. */
