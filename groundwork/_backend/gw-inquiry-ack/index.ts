@@ -13,7 +13,8 @@
 //      visitor typed goes into that email, so the form can't be used to send
 //      someone else a message, and one address gets at most one per day.
 // A studio alert that fails clears the claim, so the next call (or the sweep)
-// retries it, unless Resend rejected that message as invalid (400/422).
+// retries it, unless Resend rejected that message as invalid (400/422). A receipt
+// that fails transiently is flagged (receipt_retry) and retried alone, for 24h.
 // Every claimed row counts toward RL_INQUIRY_DAY (default 40) per day: a bot
 // filling the form can't turn it into an email flood (rows are still saved).
 //
@@ -103,11 +104,18 @@ async function claimNext(): Promise<(Row & { repeat: boolean }) | null> {
   const d = await r.json();
   return Array.isArray(d) && d.length ? d[0] : null;
 }
-async function setAcked(id: string, value: string | null): Promise<void> {
+async function patchRow(id: string, fields: Record<string, unknown>): Promise<void> {
   const r = await fetchT(`${REST}/gw_inquiries?id=eq.${id}`, {
-    method: "PATCH", headers: { ...svc, Prefer: "return=minimal" }, body: JSON.stringify({ acked_at: value }),
+    method: "PATCH", headers: { ...svc, Prefer: "return=minimal" }, body: JSON.stringify(fields),
   });
-  if (!r.ok) throw new Error(`release ${r.status}`);
+  if (!r.ok) throw new Error(`patch ${r.status}`);
+}
+// Next receipt to retry (gw_receipt_claim, 020 §7).
+async function claimReceipt(): Promise<{ id: string; email: string } | null> {
+  const r = await fetchT(`${REST}/rpc/gw_receipt_claim`, { method: "POST", headers: svc, body: "{}" });
+  if (!r.ok) throw new Error(`receipt claim ${r.status}`);
+  const d = await r.json();
+  return Array.isArray(d) && d.length ? d[0] : null;
 }
 // "bad": Resend rejected this message itself (400/422 validation), so retrying would fail forever.
 // "retry": anything else (network, timeout, 429, 5xx, and 401/403 = our key or domain
@@ -129,6 +137,8 @@ async function sendMail(to: string, subject: string, html: string, replyTo: stri
   }
 }
 
+const sendReceipt = (addr: string) => sendMail(addr, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
+
 // The public form only loosely checks addresses; anything odd is not used as a
 // recipient or reply-to (the studio alert still goes out, without reply-to).
 const SAFE_EMAIL = /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
@@ -148,12 +158,25 @@ Deno.serve(async (req) => {
       const alert = await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r), addr);
       if (alert === "retry") {
         // Transient: release the claim and stop; the next call or the sweep retries it.
-        await setAcked(r.id, null).catch(() => {});
+        await patchRow(r.id, { acked_at: null }).catch(() => {});
         break;
       }
       // "bad" keeps the claim: this row can never send, and it must not block the leads
       // behind it. It is still saved and listed in Groundwork admin.
-      if (alert === "ok" && addr && !r.repeat) await sendMail(addr, "We got your audit request — Lost Pines Creative", PROSPECT_HTML, STUDIO);
+      // A receipt that fails transiently is flagged for retry on its own (the alert already went).
+      if (alert === "ok" && addr && !r.repeat && (await sendReceipt(addr)) === "retry") {
+        await patchRow(r.id, { receipt_retry: true }).catch(() => {});
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      const r = await claimReceipt();
+      if (!r) break;
+      const addr = String(r.email).trim();
+      if (!SAFE_EMAIL.test(addr)) continue;
+      if ((await sendReceipt(addr)) === "retry") {
+        await patchRow(r.id, { receipt_retry: true }).catch(() => {});
+        break;
+      }
     }
     return json({ ok: true }, 200, c); // say nothing about what was sent: the caller is anonymous
   } catch (e) {
