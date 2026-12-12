@@ -8,12 +8,14 @@
 //   assistant-request   -> build the receptionist for the client that owns the
 //                          called number (greeting, hours, knowledge from
 //                          gw_settings; booking if a Cal.com event type is set)
-//   tool-calls          -> take_message / check_availability / book_appointment
-//   end-of-call-report  -> one gw_messages row per call + text-back to the
-//                          caller + text and email alert to the owner
+//   tool-calls          -> take_message / record_text_consent / check_availability /
+//                          book_appointment
+//   end-of-call-report  -> one gw_messages row per call + a confirmation text to
+//                          callers who said yes to texts + text and email alert
+//                          to the owner
 //
-// It also takes Twilio's inbound-SMS webhook (?src=twilio-sms) so replies to a
-// text-back land in the inbox and reach the owner instead of a dead end.
+// It also takes Twilio's inbound-SMS webhook (?src=twilio-sms) so replies to
+// our texts land in the inbox and reach the owner instead of a dead end.
 //
 // Agent Build Standard v1.2 controls: SCOPE-02/03, GRND, TOOL-01/02/04,
 // SEC-01 (bearer / Twilio signature, fail closed), REL-01 (timeouts),
@@ -150,7 +152,7 @@ const NON_US_CA_NPA = new Set([
 const isNanp = (n: string | null): n is string =>
   !!n && /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(n) && !NON_US_CA_NPA.has(n.slice(2, 5));
 
-// ── DEP-05: kill switch. When off, calls still get the short fallback + text-back. ──
+// ── DEP-05: kill switch. When off, calls still get the short fallback. ──
 async function agentEnabled(): Promise<boolean> {
   try {
     const r = await fetchT(`${REST}/ai_config?select=enabled&fn=eq.${FN_NAME}`, { headers: sbHeaders }, T_DB);
@@ -193,7 +195,7 @@ type Line = {
   cal_event_type_id: number | null; booking_url: string | null; timezone: string;
   voice_id: string | null; enabled: boolean;
   public_number?: string | null; // 019: the published number, when gw-ring answers first
-  ai_enabled?: boolean; // 008: the owner's AI switch; off = fallback + text-back. Absent = on.
+  ai_enabled?: boolean; // 008: the owner's AI switch; off = fallback. Absent = on.
   texting_enabled?: boolean; // 012: off until the number is approved for texting. Absent = on.
   business_name: string; client_status: string; settings: Settings;
   alert_email: string | null; // the client's contact email (else owner email) for lead alerts
@@ -207,7 +209,8 @@ async function lookupLine(msg: any): Promise<Line | null> {
   const num = toE164(msg?.phoneNumber?.number ?? msg?.call?.phoneNumber?.number);
   const ors: string[] = [];
   if (id) ors.push(`vapi_phone_number_id.eq.${id}`);
-  if (num) ors.push(`ai_number.eq.${encodeURIComponent(num)}`);
+  // Replies to our texts arrive on the published number, so match that too.
+  if (num) ors.push(`ai_number.eq.${encodeURIComponent(num)}`, `public_number.eq.${encodeURIComponent(num)}`);
   if (!ors.length) return null;
   const sel = "*,client:gw_clients(business_name,status,owner_id,contact_email,owner_email,settings:gw_settings(*))";
   const r = await fetchT(`${REST}/gw_reception_lines?select=${sel}&or=(${ors.join(",")})&limit=1`,
@@ -243,6 +246,19 @@ function fmtNow(tz: string): string {
 // ============================================================
 // assistant-request
 // ============================================================
+// A2P 10DLC opt-in: we text a caller only after they hear this and say yes.
+// It must match the script registered with the campaign, so change both together.
+// ponytail: our own site is hard-coded; add a per-line policy URL before turning
+// texting on for another client.
+const consentScript = (biz: string) =>
+  `Would you like ${biz} to text you at this number about your request? Message frequency varies. ` +
+  `Message and data rates may apply. Reply HELP for help or STOP to opt out. ` +
+  `Our terms and privacy policy are at lostpinescreative.com. Is that okay, yes or no?`;
+const ownerCell = (line: Line) => toE164(line.owner_alert_number) ?? toE164(line.settings.forward_number);
+// "This number" is the caller ID, so a hidden, foreign or owner's number is never asked.
+const canAskText = (line: Line, caller: string | null): caller is string =>
+  texts(line) && isNanp(caller) && caller !== ownerCell(line);
+
 const canBook = (line: Line) => !!(CAL_KEY && line.cal_event_type_id);
 
 function systemPrompt(line: Line, caller: string | null): string {
@@ -287,9 +303,17 @@ ${canBook(line)
 5. If they add anything new, call take_message with just the new details.`
   : `4. If they add anything new, call take_message with just the new details. You
    can't book appointments directly — say the owner will reach out to set a time.`}
-Before ending, tell them what happens next (${texts(line)
-    ? "they'll get a text from this number and the owner will follow up"
-    : "the owner will call them back — don't promise a text, none will be sent"}), ask if
+${canAskText(line, caller)
+  ? `TEXT PERMISSION: once their message is saved or their appointment is booked, ask this
+once, word for word, saying the web address aloud even though you never read out others:
+"${consentScript(biz)}"
+Then call record_text_consent with their answer. Only a clear yes is a yes. If they say
+no, are unsure, or change the subject, record agreed=false and don't ask again. Never
+call it without asking first, and never say they have to agree.
+`
+  : ""}Before ending, tell them the owner will follow up${canAskText(line, caller)
+    ? " (mention a text only if they said yes to texts)"
+    : " by calling them back (don't promise a text, none will be sent)"}, ask if
 there's anything else, then end the call.
 
 HOURS: ${clip(s.hours?.text) || "not specified"}
@@ -310,7 +334,7 @@ RULES:
 It is now ${fmtNow(line.timezone)} (${line.timezone}).`;
 }
 
-function tools(line: Line) {
+function tools(line: Line, caller: string | null) {
   // deno-lint-ignore no-explicit-any
   const list: any[] = [
     {
@@ -334,6 +358,22 @@ function tools(line: Line) {
     },
     { type: "endCall" },
   ];
+  if (canAskText(line, caller)) {
+    list.push({
+      type: "function",
+      function: {
+        name: "record_text_consent",
+        description: "Save the caller's yes or no, right after you asked the text permission question word for word.",
+        parameters: {
+          type: "object",
+          properties: {
+            agreed: { type: "boolean", description: "True only if they clearly said yes to texts." },
+          },
+          required: ["agreed"],
+        },
+      },
+    });
+  }
   if (canBook(line)) {
     list.push(
       {
@@ -402,7 +442,7 @@ function receptionist(line: Line, caller: string | null) {
       temperature: 0.3,
       maxTokens: 250,
       messages: [{ role: "system", content: systemPrompt(line, caller) }],
-      tools: tools(line),
+      tools: tools(line, caller),
     },
     voice: { provider: "vapi", voiceId: line.voice_id || DEFAULT_VOICE },
     backgroundSound: "off", // Vapi plays office noise on phone calls unless told not to
@@ -417,14 +457,13 @@ function receptionist(line: Line, caller: string | null) {
 
 // Used when the agent is off, over its ceiling, or the line can't be resolved.
 // The caller still hears a human-sounding apology. Promise only what end-of-call
-// will actually do: a text, a call back (the owner still gets the email), or nothing.
-function fallback(name: string | null, then: "text" | "callback" | "none") {
+// will actually do: a call back (the owner still gets the email), or nothing. Never a
+// text, because this caller was never asked.
+function fallback(name: string | null, then: "callback" | "none") {
   const who = name ? `${name}` : "us";
   return {
     name: "Fallback desk",
-    firstMessage: then === "text"
-      ? `Thanks for calling ${who}. Sorry we missed you — we'll text you right back at this number. Goodbye!`
-      : then === "callback"
+    firstMessage: then === "callback"
       ? `Thanks for calling ${who}. Sorry we missed you — we'll call you back soon. Goodbye!`
       : `Thanks for calling ${who}. Sorry we missed you — please try again a little later. Goodbye!`,
     endCallPhrases: ["Goodbye"],
@@ -474,7 +513,7 @@ async function onAssistantRequest(msg: any, traceId: string, t0: number): Promis
       reason: !line ? "no_line" : !line.enabled ? "line_off" : aiOff ? "ai_off_by_owner" : !enabled ? "disabled"
         : !budget ? "ceiling" : "cancelled",
       ms: Date.now() - t0 });
-    const then = !line || !lineLive(line) ? "none" : texts(line) ? "text" : "callback";
+    const then = !line || !lineLive(line) ? "none" : "callback";
     return json({ assistant: fallback(line?.business_name ?? null, then) });
   }
   trace({ traceId, type: "assistant-request", outcome: "ok", booking: canBook(line), ms: Date.now() - t0 });
@@ -548,7 +587,7 @@ async function checkAvailability(line: Line, args: Record<string, unknown>): Pro
   const r = await calFetch(`/v2/slots?${qs}`, "2024-09-04");
   if (!r.ok) {
     console.error("cal slots error", r.status);
-    return "The calendar isn't responding — take a message and say the owner will text to set a time.";
+    return "The calendar isn't responding — take a message and say the owner will call to set a time.";
   }
   const d = await r.json();
   const byDay: Record<string, Array<{ start: string } | string>> = d?.data ?? {};
@@ -568,7 +607,7 @@ async function checkAvailability(line: Line, args: Record<string, unknown>): Pro
   if (!picks.length) {
     return day
       ? "Nothing open that day. Offer to check another day or take a message."
-      : "Nothing open this week. Take a message and say the owner will text to set a time.";
+      : "Nothing open this week. Take a message and say the owner will call to set a time.";
   }
   return `Open times (offer 2–3, say them naturally; pass the start= value to book_appointment): ${picks.join("; ")}`;
 }
@@ -620,8 +659,7 @@ async function bookAppointment(
     from_phone: phone,
     ...(existing?.body ? {} : { body: `Booked: ${clip(args.notes, 400) || "appointment"}` }),
   }, { booking: { start: startIso, uid: d?.data?.uid ?? null } });
-  return `Booked for ${fmtWhen(startIso, line.timezone)}. Confirm it to the caller` +
-    (texts(line) ? " and tell them a text confirmation is coming." : ".");
+  return `Booked for ${fmtWhen(startIso, line.timezone)}. Confirm it to the caller.`;
 }
 
 async function takeMessage(
@@ -640,9 +678,22 @@ async function takeMessage(
     from_phone: toE164(args.callback_number) ?? existing?.from_phone ?? caller,
     body,
   }, args.urgent === true ? { urgent: true } : {});
-  return texts(line)
-    ? "Message saved. Tell the caller the owner will get it right away and they'll get a text from this number."
-    : "Message saved. Tell the caller the owner will get it right away and will call them back.";
+  return "Message saved. Tell the caller the owner will get it right away and will follow up.";
+}
+
+// The caller's answer to consentScript(), kept with the call as proof of opt-in
+// (the recording and transcript back it up). The last answer wins.
+type Consent = { agreed: boolean; to: string; at: string; script: string };
+async function recordConsent(
+  line: Line, callId: string, caller: string | null, args: Record<string, unknown>,
+): Promise<string> {
+  if (!canAskText(line, caller)) return "Texts aren't available for this caller. Don't promise one.";
+  const agreed = args.agreed === true; // anything but a plain true is a no
+  const consent: Consent = { agreed, to: caller, at: new Date().toISOString(), script: consentScript(line.business_name) };
+  await upsertCall(callId, line.client_id, { kind: "lead" }, { sms_consent: consent });
+  return agreed
+    ? "Saved. Say: Thanks, you're signed up, and you'll get a confirmation text."
+    : "Saved. Say: No problem, we won't text you.";
 }
 
 // deno-lint-ignore no-explicit-any
@@ -666,6 +717,7 @@ async function onToolCalls(msg: any, traceId: string, t0: number): Promise<Respo
     try {
       if (!line || !callId) result = "Something went wrong on our end — apologize and say the owner will call back.";
       else if (name === "take_message") result = await takeMessage(line, callId, caller, args);
+      else if (name === "record_text_consent") result = await recordConsent(line, callId, caller, args);
       else if (name === "check_availability") result = await checkAvailability(line, args);
       else if (name === "book_appointment") result = await bookAppointment(line, callId, caller, args);
     } catch (e) {
@@ -679,13 +731,17 @@ async function onToolCalls(msg: any, traceId: string, t0: number): Promise<Respo
 }
 
 // ============================================================
-// end-of-call-report -> inbox row, text-back, owner alert
+// end-of-call-report -> inbox row, confirmation text, owner alert
 // ============================================================
+// Texts come from the published number (the A2P-registered one callers dialed).
+const textFrom = (line: Line) => toE164(line.public_number) ?? line.ai_number;
+
 async function sendSms(to: string, body: string, from: string | null): Promise<boolean> {
-  if (!TW_SID || !TW_TOKEN || (!TW_MSG_SERVICE && !from)) return false;
-  const form = new URLSearchParams({ To: to, Body: body.slice(0, 600) });
+  if (!TW_SID || !TW_TOKEN || !from) return false;
+  // With both set, Twilio applies the service's opt-out wording and sends from
+  // exactly this number, which must be in the service's sender pool.
+  const form = new URLSearchParams({ To: to, From: from, Body: body.slice(0, 600) });
   if (TW_MSG_SERVICE) form.set("MessagingServiceSid", TW_MSG_SERVICE);
-  else form.set("From", from!);
   try {
     const r = await fetchT(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
       method: "POST",
@@ -908,39 +964,40 @@ async function onEndOfCall(msg: any, traceId: string, t0: number): Promise<Respo
     ended_at: clip(msg?.endedAt, 40) || null,
   });
 
-  // Text-back to the caller.
+  // Confirmation text, only to a caller who said yes to texts on this call.
   const biz = line.business_name;
   const s = line.settings;
-  let textback: string;
-  if (booking?.start) {
-    textback = `Thanks for calling ${biz}! You're booked for ${fmtWhen(booking.start, line.timezone)}. ` +
-      `Reply here if anything changes.`;
-  } else if (missed) {
-    textback = clip(s.textback_message, 400) ||
-      `Sorry we missed your call at ${biz}! Reply here with what you need` +
-        (line.booking_url ? ` or grab a time: ${line.booking_url}` : "") + ".";
-  } else {
-    textback = `Thanks for calling ${biz} — we got your message and will get back to you soon. Reply here anytime.`;
-  }
-  textback += " Reply STOP to opt out.";
-  // A line switched off (gw_reception_lines.enabled=false) sends nothing; the
-  // ai_config kill switch only turns off the AI, so callers still get a text.
+  const consent = existing?.meta?.sms_consent as Consent | undefined;
+  const agreed = consent?.agreed === true && consent.to === caller;
+  const textback = `Thanks for calling ${biz}. You're signed up for texts about your request. ` +
+    (booking?.start
+      ? `You're booked for ${fmtWhen(booking.start, line.timezone)}.`
+      : "We got your message and will get back to you soon.") +
+    ` Reply here or call ${fmtPhone(textFrom(line))}. Msg frequency varies. Msg & data rates may apply. ` +
+    `Reply HELP for help, STOP to opt out.`;
+  // A line switched off (gw_reception_lines.enabled=false) sends nothing.
   // Forwarding that drops caller ID shows the owner's own cell — never text the
   // owner a text-back (a STOP reply would silence every future lead alert).
-  const alertTo = toE164(line.owner_alert_number) ?? toE164(s.forward_number);
+  const alertTo = ownerCell(line);
   const live = lineLive(line);
   const sms = live && texts(line);
   let texted = false, repeat = false;
-  if (sms && isNanp(caller) && caller !== alertTo) {
-    if (!(await textbackAllowed(caller))) repeat = true;
-    else if (await claimTextback(line, callId, caller, textback)) {
-      texted = await sendSms(caller, textback, line.ai_number);
+  if (sms && agreed && isNanp(caller) && caller !== alertTo) {
+    if ((await textbackAllowed(caller)) && await claimTextback(line, callId, caller, textback)) {
+      texted = await sendSms(caller, textback, textFrom(line));
       await markTextbackSent(callId, texted);
     }
   }
 
+  // Repeat silent calls from one number in a day are robocall noise.
+  if (live && !talked && caller) {
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+    repeat = await countRows(`client_id=eq.${encodeURIComponent(line.client_id)}&kind=eq.missed_call` +
+      `&from_phone=eq.${encodeURIComponent(caller)}&created_at=gte.${dayAgo}`).then((n) => n > 1, () => false);
+  }
+
   // Alert the owner (real calls only — a silent hang-up with no caller ID is noise;
-  // so are repeat silent calls from a number already texted today).
+  // so are those repeats).
   let alerted = false;
   if (sms && isNanp(alertTo) && (talked || (caller && !repeat && caller !== alertTo))) {
     const who = existing?.from_name ? `${existing.from_name} (${existing.from_phone ?? caller ?? "no number"})`
@@ -949,18 +1006,11 @@ async function onEndOfCall(msg: any, traceId: string, t0: number): Promise<Respo
       : missed ? "missed call, no message" : clip(body, 220);
     const urgent = existing?.meta?.urgent ? "URGENT " : "";
     alerted = await sendSms(alertTo, `${urgent}${biz} call: ${who} — ${what}${texted ? " (texted back)" : ""}`,
-      line.ai_number);
+      textFrom(line));
   }
 
   // Email the owner too — works before texting is set up, and is easy to miss
   // nothing in. Same calls as the text alert; once per call (meta.emailed).
-  // Without texting there's no per-number text count, so spot repeat silent
-  // calls (robocall hang-ups) from the inbox instead.
-  if (live && !sms && !talked && caller) {
-    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
-    repeat = await countRows(`client_id=eq.${encodeURIComponent(line.client_id)}&kind=eq.missed_call` +
-      `&from_phone=eq.${encodeURIComponent(caller)}&created_at=gte.${dayAgo}`).then((n) => n > 1, () => false);
-  }
   let emailed = existing?.meta?.emailed === true;
   const emailTo = clip(line.alert_email, 254);
   if (live && !emailed && s.email_alerts !== false && EMAIL_RE.test(emailTo) &&
@@ -1030,7 +1080,7 @@ async function onInboundSms(req: Request, traceId: string, t0: number): Promise<
   const line = to ? await lookupLine({ phoneNumber: { number: to } }).catch(() => null) : null;
   if (!line || !from || !sid) return twiml();
 
-  const alertTo = toE164(line.owner_alert_number) ?? toE164(line.settings.forward_number);
+  const alertTo = ownerCell(line);
   if (from === alertTo) return twiml(); // owner texting the line — don't loop it back
 
   // Only forward the first delivery of a message (Twilio retries / replays),
@@ -1049,7 +1099,7 @@ async function onInboundSms(req: Request, traceId: string, t0: number): Promise<
   }, T_DB).catch(() => null);
   const fresh = !!ins?.ok && ((await ins.json().catch(() => [])) as unknown[]).length > 0;
   if (lineLive(line) && texts(line) && fresh && recent < RL_REPLY_FWD_HOUR && isNanp(alertTo) && !/^(stop|unsubscribe|cancel|end|quit|stopall)$/i.test(text)) {
-    await sendSms(alertTo, `${line.business_name} text from ${from}: ${text.slice(0, 300)}`, line.ai_number);
+    await sendSms(alertTo, `${line.business_name} text from ${from}: ${text.slice(0, 300)}`, textFrom(line));
   }
   trace({ traceId, type: "sms", outcome: "ok", ms: Date.now() - t0 });
   return twiml();
