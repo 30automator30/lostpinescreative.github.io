@@ -127,8 +127,8 @@ async function getRows(query: string): Promise<Record<string, unknown>[]> {
 }
 // Marks the row before sending, so a text goes out at most once. Never throws:
 // a texting problem must not hold up the emails.
-// ponytail: two requests with one number handled at the same instant could both
-// send; move the check into gw_inquiry_claim if that ever happens.
+// It looks for another request with this number before and after marking: if two
+// run at the same instant, each sees the other's mark and neither sends (never two).
 async function sendConfirmText(r: Row, meta: Meta): Promise<void> {
   const to = usCaNumber(r.phone);
   if (meta.sms_consent !== true || !to || !TW_SID || !TW_TOKEN) return;
@@ -136,9 +136,11 @@ async function sendConfirmText(r: Row, meta: Meta): Promise<void> {
     const line = await getRows(`gw_reception_lines?select=texting_enabled&public_number=eq.${encodeURIComponent(SMS_FROM)}&limit=1`);
     if (line[0]?.texting_enabled !== true) return;
     const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
-    const prior = await getRows(`gw_inquiries?select=id&meta->>sms_to=eq.${encodeURIComponent(to)}&acked_at=gte.${dayAgo}&limit=1`);
-    if (prior.length) return;
+    const textedToday = async () => (await getRows(`gw_inquiries?select=id&id=neq.${r.id}` +
+      `&meta->>sms_to=eq.${encodeURIComponent(to)}&acked_at=gte.${dayAgo}&limit=1`)).length > 0;
+    if (meta.sms_to || await textedToday()) return;
     await patchRow(r.id, { meta: { ...meta, sms_to: to } });
+    if (await textedToday()) return;
     const form = new URLSearchParams({ To: to, From: SMS_FROM, Body: SMS_CONFIRM });
     if (TW_MSG_SERVICE) form.set("MessagingServiceSid", TW_MSG_SERVICE);
     const res = await fetchT(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
