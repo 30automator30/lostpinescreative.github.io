@@ -262,6 +262,12 @@ label.f small { color: var(--muted); font-size: .8rem; }
 .inp:focus-within { background: var(--warm); }
 .inp input, .inp textarea { display: block; width: 100%; background: var(--tile); border: 0; outline: 0; color: var(--text); font: inherit; font-size: .95rem; padding: 8px 12px; clip-path: var(--shape); resize: none; }
 .inp textarea { height: 62px; }
+.consent { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 2px 0; }
+.consent input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent-hi); cursor: pointer; }
+.consent input:focus-visible { outline: 2px solid var(--warm); outline-offset: 2px; }
+.consent label { font-size: .78rem; line-height: 1.4; color: var(--muted); cursor: pointer; }
+.consent label b { color: var(--text); font-weight: 600; }
+.consent label a { color: var(--text); text-decoration: underline; }
 .sink { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
 .sink .chipwrap { margin: 0; }
 .sink .chip { width: clamp(180px, 17vw, 240px); }
@@ -785,6 +791,7 @@ h2 { font-size: clamp(2.2rem, 3.6vw, 3.5rem); }
                 <div><label class="f" for="f2">Business name <small>(optional)</small></label><span class="inp"><input id="f2" name="business_name" type="text" autocomplete="organization"></span></div>
                 <div><label class="f" for="f3">Email</label><span class="inp"><input id="f3" name="email" type="email" autocomplete="email" required></span></div>
                 <div><label class="f" for="f4">Phone <small>(optional)</small></label><span class="inp"><input id="f4" name="phone" type="tel" autocomplete="tel"></span></div>
+                <div class="consent"><input id="sms" name="sms_consent" type="checkbox"><label for="sms" id="smsText"><b>Text me about my request (optional).</b> I agree to receive texts from Lost Pines Creative at the number above, such as a confirmation and answers to my questions. Message frequency varies. Message and data rates may apply. Reply HELP for help or STOP to opt out. Not required to submit this form. See our <a href="terms.html#sms" target="_blank" rel="noopener">Terms of Service</a> and <a href="privacy.html#sms" target="_blank" rel="noopener">Privacy Policy</a>.</label></div>
                 <div><label class="f" for="f5">Biggest headache right now <small>(optional)</small></label><span class="inp"><textarea id="f5" name="message" placeholder="Calls go to voicemail while we're on a job"></textarea></span></div>
             </div>
             <!-- Spam trap: real people leave this empty -->
@@ -1254,6 +1261,7 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
     var wrap2 = document.getElementById('wrap2');
     var note2 = document.getElementById('note2');
     var send = document.getElementById('send');
+    var sms = document.getElementById('sms');
     var note0 = note2.textContent, sent = false;
     var fields = [].slice.call(form.querySelectorAll('.inp input, .inp textarea'));
     var wires2 = [];
@@ -1323,6 +1331,9 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
             if (now) packet(wires2[i].d).then(kick2);
         });
     });
+    sms.addEventListener('change', function () {
+        if (!sent && note2.classList.contains('err')) { note2.classList.remove('err'); note2.textContent = note0; }
+    });
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
         if (sent) return;
@@ -1333,6 +1344,11 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
         if (!good(name) || !good(mail)) {
             fail(!good(name) ? 'Add your name so I know who to ask for.' : 'Add a valid email so I can reply.');
             (!good(name) ? name : mail).focus();
+            return;
+        }
+        if (sms.checked && !/^1?[2-9]\d{2}[2-9]\d{6}$/.test(fields[3].value.replace(/\D/g, ''))) {
+            fail('Add a US or Canada mobile number for texts, or uncheck the text box.');
+            fields[3].focus();
             return;
         }
         var CFG = window.GW_CONFIG || {};
@@ -1349,6 +1365,11 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
             status: 'new',
             meta: { source: 'groundwork', path: location.pathname }
         };
+        /* Proof of opt-in: what they agreed to, word for word. created_at is the time. */
+        if (sms.checked) {
+            payload.meta.sms_consent = true;
+            payload.meta.sms_consent_text = document.getElementById('smsText').textContent.trim();
+        }
         send.disabled = true;
         send.textContent = 'Sending…';
         note2.className = 'note2';
@@ -1374,11 +1395,13 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
             sent = true;
             send.disabled = true;
             fields.forEach(function (f) { f.disabled = true; });
+            sms.disabled = true;
             charge();
             kick2();
             send.textContent = 'Audit requested';
             note2.className = 'note2 done';
-            note2.innerHTML = '<b>Got it, thank you.</b>I\'ll reach out within one business day to set up your free digital audit.';
+            note2.innerHTML = '<b>Got it, thank you.</b>I\'ll reach out within one business day to set up your free digital audit.' +
+                (sms.checked ? ' You also agreed to texts about your request. Reply STOP to any of them to opt out.' : '');
         }
     });
     document.getElementById('chat').addEventListener('click', function () {
