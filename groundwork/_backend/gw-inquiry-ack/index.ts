@@ -11,7 +11,10 @@
 //   2) emails the studio the lead (reply goes straight to the prospect);
 //   3) emails the prospect a fixed "we got your request" note. Nothing the
 //      visitor typed goes into that email, so the form can't be used to send
-//      someone else a message, and one address gets at most one per day.
+//      someone else a message, and one address gets at most one per day;
+//   4) texts a fixed confirmation if they checked the form's text message box
+//      (meta.sms_consent) and our line's texting switch (012) is on. US/Canada
+//      numbers only, one per number per day, tried once (email is the fallback).
 // A studio alert that fails clears the claim, so the next call (or the sweep)
 // retries it, unless Resend rejected that message as invalid (400/422). A receipt
 // that fails transiently is flagged (receipt_retry) and retried alone, for 24h.
@@ -19,7 +22,9 @@
 // filling the form can't turn it into an email flood (rows are still saved).
 //
 // Deploy with Verify JWT OFF (the form has no session). Secrets: RESEND_API_KEY
-// (already set), optional STUDIO_NOTIFY_EMAIL, INVITE_FROM, ALLOWED_ORIGINS.
+// (already set), TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN (shared with gw-reception),
+// optional TWILIO_MESSAGING_SERVICE_SID, SMS_FROM, STUDIO_NOTIFY_EMAIL, INVITE_FROM,
+// ALLOWED_ORIGINS.
 // ============================================================
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -27,6 +32,10 @@ const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const FROM = Deno.env.get("INVITE_FROM") ?? "Lost Pines Creative <noreply@lostpinescreative.com>";
 const STUDIO = Deno.env.get("STUDIO_NOTIFY_EMAIL") ?? "ddesmit@lostpinescreative.com";
+const TW_SID = Deno.env.get("TWILIO_ACCOUNT_SID") ?? "";
+const TW_TOKEN = Deno.env.get("TWILIO_AUTH_TOKEN") ?? "";
+const TW_MSG_SERVICE = Deno.env.get("TWILIO_MESSAGING_SERVICE_SID") ?? "";
+const SMS_FROM = Deno.env.get("SMS_FROM") ?? "+17372256744"; // our published, A2P-registered number
 const MAX_DAY = Number(Deno.env.get("RL_INQUIRY_DAY") ?? "40");
 const WINDOW_MIN = 24 * 60; // leads this fresh are picked up (and retried by the 15-minute sweep, 020)
 const T_EXT = 8000;
@@ -81,8 +90,9 @@ const PROSPECT_HTML = shell(`
 <p style="color:#cbd5e1;font-size:14px;margin:0">— Daniel, Lost Pines Creative</p>
 <p style="color:#64748b;font-size:12px;line-height:1.6;margin:20px 0 0">You're getting this because this address was entered on the audit form at lostpinescreative.com. If that wasn't you, you can ignore it.</p>`);
 
-function studioHtml(r: Row): string {
-  const rows = [["Name", r.name], ["Email", r.email], ["Phone", r.phone], ["Business", r.business_name]]
+function studioHtml(r: Row, textsOk: boolean): string {
+  const rows = [["Name", r.name], ["Email", r.email], ["Phone", r.phone], ["Business", r.business_name],
+    ["Texts", textsOk ? "Agreed to texts about this request" : null]]
     .filter(([, v]) => v)
     .map(([k, v]) => `<tr><td style="color:#94a3b8;padding:4px 12px 4px 0">${k}</td><td style="color:#e2e8f0;padding:4px 0">${esc(v)}</td></tr>`)
     .join("");
@@ -92,6 +102,54 @@ function studioHtml(r: Row): string {
   return shell(`<p style="color:#e2e8f0;font-size:17px;font-weight:bold;margin:0 0 14px">New audit request</p>
 <table cellpadding="0" cellspacing="0" style="font-size:14px;margin:0 0 16px">${rows}</table>${msg}
 <a href="https://lostpinescreative.com/groundwork/admin/" style="color:#7dd3a8;font-size:14px">Open Groundwork admin &rarr;</a>`);
+}
+
+// Same rule as gw-reception: +1 also covers Caribbean and premium numbers, the
+// classic SMS-pumping targets, so only true US/Canada numbers are texted.
+const NON_US_CA_NPA = new Set([
+  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664",
+  "721", "758", "767", "784", "809", "829", "849", "868", "869", "876", "900",
+]);
+function usCaNumber(raw: string | null): string | null {
+  const d = String(raw ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) && !NON_US_CA_NPA.has(d.slice(0, 3)) ? `+1${d}` : null;
+}
+// Fixed text only, like the receipt. It's a registered A2P sample message.
+const SMS_CONFIRM = "Lost Pines Creative: You're signed up for texts about your request. Msg frequency varies. " +
+  "Msg & data rates may apply. Reply HELP for help, STOP to opt out.";
+
+type Meta = Record<string, unknown>;
+async function getRows(query: string): Promise<Record<string, unknown>[]> {
+  const r = await fetchT(`${REST}/${query}`, { headers: svc });
+  if (!r.ok) throw new Error(`read ${r.status}`);
+  const d = await r.json();
+  return Array.isArray(d) ? d : [];
+}
+// Marks the row before sending, so a text goes out at most once. Never throws:
+// a texting problem must not hold up the emails.
+// ponytail: two requests with one number handled at the same instant could both
+// send; move the check into gw_inquiry_claim if that ever happens.
+async function sendConfirmText(r: Row, meta: Meta): Promise<void> {
+  const to = usCaNumber(r.phone);
+  if (meta.sms_consent !== true || !to || !TW_SID || !TW_TOKEN) return;
+  try {
+    const line = await getRows(`gw_reception_lines?select=texting_enabled&public_number=eq.${encodeURIComponent(SMS_FROM)}&limit=1`);
+    if (line[0]?.texting_enabled !== true) return;
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+    const prior = await getRows(`gw_inquiries?select=id&meta->>sms_to=eq.${encodeURIComponent(to)}&acked_at=gte.${dayAgo}&limit=1`);
+    if (prior.length) return;
+    await patchRow(r.id, { meta: { ...meta, sms_to: to } });
+    const form = new URLSearchParams({ To: to, From: SMS_FROM, Body: SMS_CONFIRM });
+    if (TW_MSG_SERVICE) form.set("MessagingServiceSid", TW_MSG_SERVICE);
+    const res = await fetchT(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${btoa(`${TW_SID}:${TW_TOKEN}`)}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: form,
+    });
+    if (!res.ok) console.error("twilio error", res.status);
+  } catch (e) {
+    console.error("confirm text failed", String(e));
+  }
 }
 
 // Claims the next fresh lead in the database, cap and per-address check included
@@ -155,12 +213,15 @@ Deno.serve(async (req) => {
       const r = await claimNext();
       if (!r) break;
       const addr = SAFE_EMAIL.test(String(r.email).trim()) ? String(r.email).trim() : null;
-      const alert = await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r), addr);
+      // The claim doesn't return meta. If it can't be read, the emails still go and no text does.
+      const meta = await getRows(`gw_inquiries?select=meta&id=eq.${r.id}`).then((d) => (d[0]?.meta ?? {}) as Meta, () => ({} as Meta));
+      const alert = await sendMail(STUDIO, `Audit request — ${r.business_name || r.name}`.slice(0, 150), studioHtml(r, meta.sms_consent === true), addr);
       if (alert === "retry") {
         // Transient: release the claim and stop; the next call or the sweep retries it.
         await patchRow(r.id, { acked_at: null }).catch(() => {});
         break;
       }
+      await sendConfirmText(r, meta);
       // "bad" keeps the claim: this row can never send, and it must not block the leads
       // behind it. It is still saved and listed in Groundwork admin.
       // A receipt that fails transiently is flagged for retry on its own (the alert already went).
