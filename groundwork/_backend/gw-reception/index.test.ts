@@ -62,7 +62,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (table === "dd_profiles") return ok(admins.map((id) => ({ id })));
     if (table === "gw_reception_lines") {
       const or = url.searchParams.get("or") ?? "";
-      const hit = or.includes("pn_1") || or.includes("+15125550100");
+      const hit = or.includes("pn_1") || or.includes("+15125550100") ||
+        or.includes("+17375550100");
       return ok(hit ? [line] : []);
     }
     if (table === "gw_messages") {
@@ -149,6 +150,10 @@ const vapi = (message: unknown, auth = "Bearer s3cret") =>
     body: JSON.stringify({ message }) }));
 const call = (id: string, customer = "+15125551234") =>
   ({ id, phoneNumberId: "pn_1", customer: { number: customer } });
+const answerTexts = async (id: string, agreed: unknown, customer = "+15125551234") =>
+  (await (await vapi({ type: "tool-calls", call: call(id, customer), toolCallList: [{ id: "tc", type: "function",
+    function: { name: "record_text_consent", arguments: JSON.stringify({ agreed }) } }] })).json()).results[0].result as string;
+const textsTo = (n: string) => sms.filter((m) => m.To === n);
 const reset = () => {
   twilioDown = false;
   pushTokens = []; pushes = []; admins = []; expoGone = new Set(); line.client.owner_id = "u-1";
@@ -170,7 +175,7 @@ Deno.test("assistant-request builds the client's receptionist with booking", asy
   assertMatch(a.firstMessage, /DeSmit Designs/);
   assertMatch(a.firstMessage, /AI assistant and this call may be recorded/);
   const names = a.model.tools.map((t: { function?: { name: string }; type: string }) => t.function?.name ?? t.type);
-  assertEquals(names.sort(), ["book_appointment", "check_availability", "endCall", "take_message"]);
+  assertEquals(names.sort(), ["book_appointment", "check_availability", "endCall", "record_text_consent", "take_message"]);
   assertMatch(a.model.messages[0].content, /3D printing and laser cutting/);
   assertMatch(a.model.messages[0].content, /\+15125551234/);
   assertEquals(a.server.credentialId, "cred_1");
@@ -202,6 +207,7 @@ Deno.test("full booked call: slots -> book -> report texts caller + owner once",
   await tc("book_appointment", { start: SLOT1, name: "Ann Lee" });
   assertEquals(calBookings.length, 1);
 
+  assertMatch(await answerTexts("c3", true), /confirmation text/);
   const report = { type: "end-of-call-report", call: call("c3"), endedReason: "customer-ended-call",
     artifact: { messages: [{ role: "user", message: "I need a sign" }], transcript: "..." },
     analysis: { summary: "Ann wants a sign." } };
@@ -212,7 +218,7 @@ Deno.test("full booked call: slots -> book -> report texts caller + owner once",
   assertEquals(sms.length, 2);
   assertEquals(sms[0].To, "+15125551234");
   assertMatch(sms[0].Body, /You're booked for/);
-  assertEquals(sms[0].From, "+15125550100");
+  assertEquals(sms[0].From, "+17375550100"); // the published number, not the AI line
   assertEquals(sms[1].To, "+15125550188");
   assertMatch(sms[1].Body, /BOOKED/);
   // Vapi retries the report: no second round of texts
@@ -220,15 +226,15 @@ Deno.test("full booked call: slots -> book -> report texts caller + owner once",
   assertEquals(sms.length, 2);
 });
 
-Deno.test("hang-up before talking = missed_call + text-back with booking link", async () => {
+Deno.test("hang-up before talking = missed_call: owner alerted, caller never texted (no consent)", async () => {
   reset();
   await vapi({ type: "end-of-call-report", call: call("c4"), endedReason: "customer-ended-call",
     artifact: { messages: [{ role: "assistant", message: "Thanks for calling" }] }, analysis: {} });
   const row = messages.find((m) => m.external_id === "c4")!;
   assertEquals(row.kind, "missed_call");
-  assert(messages.some((m) => m.external_id === "c4:textback" && m.kind === "textback"));
-  assertMatch(sms[0].Body, /Sorry we missed your call at DeSmit Designs!.*cal\.com\/desmit.*STOP/);
-  assertMatch(sms[1].Body, /missed call/);
+  assertEquals(textsTo("+15125551234").length, 0);
+  assertEquals(sms.length, 1);
+  assertMatch(sms[0].Body, /missed call/);
 });
 
 Deno.test("take_message keeps caller's name; no SMS to non-US numbers", async () => {
@@ -280,16 +286,28 @@ Deno.test("inbound SMS reply: signed -> inbox + forwarded; unsigned -> 403; owne
   assertEquals(sms.length, 1);
 });
 
-Deno.test("one text-back per number per day; Caribbean +1 numbers never texted", async () => {
+Deno.test("one text per number per day; Caribbean +1 numbers never asked or texted", async () => {
   reset();
-  const missed = (id: string, num: string) => vapi({ type: "end-of-call-report", call: call(id, num),
-    endedReason: "customer-ended-call", artifact: { messages: [] }, analysis: {} });
-  await missed("r1", "+15125551234");
-  await missed("r2", "+15125551234"); // spoofed/repeat caller
-  assertEquals(sms.filter((m) => m.To === "+15125551234").length, 1);
-  assertEquals(sms.filter((m) => m.To === "+15125550188").length, 1); // repeat silent call: no 2nd alert
-  await missed("r3", "+18095550123"); // Dominican Republic
-  assertEquals(sms.filter((m) => m.To === "+18095550123").length, 0);
+  const agreed = async (id: string, num: string) => {
+    const said = await answerTexts(id, true, num);
+    await vapi({ type: "end-of-call-report", call: call(id, num), endedReason: "customer-ended-call",
+      artifact: { messages: [{ role: "user", message: "yes" }] }, analysis: { summary: "x" } });
+    return said;
+  };
+  await agreed("r1", "+15125551234");
+  await agreed("r2", "+15125551234");
+  assertEquals(textsTo("+15125551234").length, 1);
+  assertMatch(await agreed("r3", "+18095550123"), /aren't available/); // Dominican Republic
+  assertEquals(textsTo("+18095550123").length, 0);
+});
+
+Deno.test("repeat silent hang-ups from one number alert the owner once a day", async () => {
+  reset();
+  for (const id of ["q1", "q2"]) {
+    await vapi({ type: "end-of-call-report", call: call(id), endedReason: "customer-ended-call",
+      artifact: { messages: [] }, analysis: {} });
+  }
+  assertEquals(textsTo("+15125550188").length, 1);
 });
 
 Deno.test("booking ignores caller-supplied email and non-US phone; one booking per call", async () => {
@@ -324,6 +342,7 @@ Deno.test("DB blip at hang-up: 500 so Vapi retries, and the retry still texts ex
     artifact: { messages: [{ role: "user", message: "need a quote" }] }, analysis: { summary: "Wants a quote" } };
   const a = await (await vapi({ type: "assistant-request", call: call("f1") })).json();
   assertEquals(a.assistant.server.backoffPlan.maxRetries, 3);
+  await answerTexts("f1", true);
   failNextTextbackClaim = true;
   assertEquals((await vapi(report)).status, 500);
   assertEquals(sms.filter((m) => m.To === "+15125551234").length, 0);
@@ -416,19 +435,20 @@ Deno.test("texts sent by the Text-Back app don't use up the Twilio text-back all
   reset();
   messages.push({ external_id: "dev:d1:7:textback", kind: "textback", from_phone: "+15125551234",
     created_at: new Date().toISOString(), meta: { via: "gw-device" } });
+  await answerTexts("call_dev", true);
   await vapi({ type: "end-of-call-report", call: call("call_dev"), artifact: { messages: [] } });
   assertEquals(sms.filter((m) => m.To === "+15125551234").length, 1);
 });
 
-Deno.test("owner switched the AI off: caller gets the short message promising a text, and the text-back", async () => {
+Deno.test("owner switched the AI off: the short message promises a call back, and nobody is texted", async () => {
   reset();
   (line as Record<string, unknown>).ai_enabled = false;
   const r = await (await vapi({ type: "assistant-request", call: call("c_aioff") })).json();
   assertEquals(r.assistant.name, "Fallback desk");
-  assertMatch(r.assistant.firstMessage, /we'll text you right back/);
+  assertMatch(r.assistant.firstMessage, /we'll call you back soon/);
   await vapi({ type: "end-of-call-report", call: call("c_aioff"), endedReason: "customer-ended-call",
     artifact: { messages: [{ role: "assistant", message: "Thanks for calling" }] }, analysis: {} });
-  assertEquals(sms.filter((m) => m.To === "+15125551234").length, 1);
+  assertEquals(textsTo("+15125551234").length, 0);
 });
 
 // ---------- lead alert email ----------
@@ -509,12 +529,13 @@ Deno.test("texting not approved yet: no texts sent or promised, owner still emai
   line.texting_enabled = false;
   const sys = (await (await vapi({ type: "assistant-request", call: call("x1") })).json())
     .assistant.model.messages[0].content as string;
-  assertMatch(sys, /owner will call them back — don't promise a text/);
-  assert(!/they'll get a text/.test(sys));
+  assertMatch(sys, /owner will follow up by calling them back \(don't promise a text/);
+  assert(!/TEXT PERMISSION/.test(sys));
+  assertMatch(await answerTexts("x1", true), /aren't available/);
   const saved = (await (await vapi({ type: "tool-calls", call: call("x1"),
     toolCallList: [{ id: "t1", type: "function", function: { name: "take_message",
       arguments: JSON.stringify({ message: "Quote please" }) } }] })).json()).results[0].result as string;
-  assertMatch(saved, /will call them back\.$/);
+  assert(!/text/.test(saved));
   await report("x1", { summary: "Quote please" });
   assertEquals(sms.length, 0);
   assert(!messages.some((m) => m.kind === "textback"), "no text-back is even claimed");
@@ -540,12 +561,14 @@ Deno.test("texting off: repeat silent hang-ups from one number are emailed once 
 
 Deno.test("the text-back row records whether Twilio actually sent it (monthly reports count sent only)", async () => {
   reset();
-  await report("s1", { talked: false });
+  await answerTexts("s1", true);
+  await report("s1");
   const ok = messages.find((m) => m.external_id === "s1:textback")!;
   assertEquals((ok.meta as Record<string, unknown>).sent, true);
   reset();
   twilioDown = true;
-  await report("s2", { customer: "+15125550177", talked: false });
+  await answerTexts("s2", true, "+15125550177");
+  await report("s2", { customer: "+15125550177" });
   const failed = messages.find((m) => m.external_id === "s2:textback")!;
   assertEquals((failed.meta as Record<string, unknown>).sent, false);
 });
@@ -617,4 +640,61 @@ Deno.test("studio alerts: sent with no owner login; an admin who owns the busine
   await report("s-a3");
   assertEquals(pushes.length, 1);
   assertEquals((pushes[0].data as Record<string, unknown>).url, "/inbox");
+});
+
+// ---------- text permission (A2P opt-in) ----------
+Deno.test("the AI is told to ask the registered permission question word for word", async () => {
+  reset();
+  const sys = (await (await vapi({ type: "assistant-request", call: call("k0") })).json())
+    .assistant.model.messages[0].content as string;
+  assert(sys.includes("Would you like DeSmit Designs to text you at this number about your request? Message frequency " +
+    "varies. Message and data rates may apply. Reply HELP for help or STOP to opt out. Our terms and privacy policy " +
+    "are at lostpinescreative.com. Is that okay, yes or no?"));
+});
+
+Deno.test("yes = one confirmation with every disclosure, and the proof is kept with the call", async () => {
+  reset();
+  await takeMsg("k1", "+15125551234", { message: "Wants a quote" });
+  await answerTexts("k1", true);
+  await report("k1", { summary: "Wants a quote" });
+  await report("k1", { summary: "Wants a quote" }); // Vapi retry
+  const [m, ...more] = textsTo("+15125551234");
+  assertEquals(more.length, 0);
+  assertEquals(m.From, "+17375550100");
+  assertEquals(m.Body, "Thanks for calling DeSmit Designs. You're signed up for texts about your request. We got your " +
+    "message and will get back to you soon. Reply here or call (737) 555-0100. Msg frequency varies. Msg & data rates " +
+    "may apply. Reply HELP for help, STOP to opt out.");
+  const c = (messages.find((x) => x.external_id === "k1")!.meta as Record<string, Record<string, unknown>>).sms_consent;
+  assertEquals([c.agreed, c.to], [true, "+15125551234"]);
+  assertMatch(String(c.script), /yes or no\?$/);
+});
+
+Deno.test("no, an unclear answer, a changed mind, or never asked = no text; the owner is still alerted", async () => {
+  for (const answers of [[false], ["yes"], [undefined], [true, false], []]) {
+    reset();
+    await takeMsg("k2", "+15125551234", { message: "Wants a quote" });
+    for (const a of answers) await answerTexts("k2", a);
+    await report("k2", { summary: "Wants a quote" });
+    assertEquals(textsTo("+15125551234").length, 0, JSON.stringify(answers));
+    assertEquals(textsTo("+15125550188").length, 1);
+  }
+});
+
+Deno.test("hidden callers and the owner's own phone are never asked", async () => {
+  reset();
+  for (const n of [line.public_number, "+15125550188"]) {
+    const a = (await (await vapi({ type: "assistant-request", call: call("k3", n) })).json()).assistant;
+    assert(!/TEXT PERMISSION/.test(a.model.messages[0].content));
+    assert(!JSON.stringify(a.model.tools).includes("record_text_consent"));
+  }
+});
+
+Deno.test("a reply to the published number lands in the inbox and reaches the owner", async () => {
+  reset();
+  const url = FN + "?src=twilio-sms";
+  const p = new URLSearchParams({ From: "+15125551234", To: line.public_number, Body: "Friday works", MessageSid: "SMp" });
+  await handler(new Request(url, { method: "POST", headers: { "x-twilio-signature": await twSig(url, p, "twtok"),
+    "content-type": "application/x-www-form-urlencoded" }, body: p.toString() }));
+  assert(messages.some((m) => m.external_id === "sms:SMp"));
+  assertEquals(textsTo("+15125550188").length, 1);
 });
