@@ -32,7 +32,8 @@ globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
       Object.assign(leads.find((l) => l.id === eq("id"))!, JSON.parse(String(init.body)));
       return ok(null);
     }
-    return ok(leads.filter((l) => eq("id") ? l.id === eq("id") : l.meta?.sms_to === eq("meta->>sms_to")));
+    return ok(leads.filter((l) => eq("id") && !url.searchParams.get("id")!.startsWith("neq.") ? l.id === eq("id")
+      : `neq.${l.id}` !== url.searchParams.get("id") && l.meta?.sms_to === eq("meta->>sms_to")));
   }
   if (url.host === "api.resend.com") { emails.push(JSON.parse(String(init!.body))); return ok({}, resendStatus); }
   if (url.host === "api.twilio.com") { sms.push(new URLSearchParams(String(init!.body))); return ok({}, twilioStatus); }
@@ -78,6 +79,9 @@ Deno.test("one text per number per day, however it's typed", async () => {
   reset(lead("c", "512-555-1234", YES), lead("d", "+1 512 555 1234", YES));
   await run();
   assertEquals(sms.length, 1);
+  reset(lead("g", "512-555-1234", YES), lead("h", "5125551234", YES));
+  await Promise.all([run(), run()]); // the form and the sweep at the same instant
+  assert(sms.length <= 1, `${sms.length} texts`);
 });
 
 Deno.test("Twilio failing doesn't stop the receipt; a retried studio alert texts only once", async () => {
