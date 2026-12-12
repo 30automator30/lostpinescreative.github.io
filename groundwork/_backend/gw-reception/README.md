@@ -12,15 +12,19 @@ Vapi ── assistant-request ──▶ gw-reception  builds the receptionist fr
 Caller replies by text ─────▶ gw-reception?src=twilio-sms ▸ inbox + forwarded to owner
 ```
 
-- **Every call reaching the AI was missed by the owner**, so every caller with a
-  US/Canada number gets exactly one text (booking confirmation, "got your
-  message", or the client's missed-call text). Retries never double-text.
+- **Texts need a yes.** Calling us isn't consent under the A2P rules, so the AI asks the
+  registered permission question (`consentScript` in `index.ts`) and calls
+  `record_text_consent`. Only a clear yes gets one confirmation text (or booking
+  details), at the caller-ID number. The answer, number, time and script are kept in
+  `meta.sms_consent`. Hang-ups are never texted; the owner is alerted instead.
+- **Texts come from the published number** (`public_number`, else `ai_number`), and
+  replies to it are matched to the line.
 - A hang-up before saying anything is logged as `missed_call`; anything else is a
   `lead` in the portal inbox with summary, transcript, and recording link.
 - **Degrades honestly:** no Cal.com event type → takes messages only. Kill switch
-  off, daily ceiling hit, or DB blip → a short "sorry we missed you, texting you
-  now" and the text-back still goes out. A line that's switched off, or a paused /
-  cancelled client, sends no texts and the fallback doesn't promise one.
+  off, daily ceiling hit, or DB blip → a short "sorry we missed you, we'll call you
+  back" and the owner is alerted. A line that's switched off, or a paused /
+  cancelled client, sends nothing.
 - **Retry-safe:** Vapi is told to retry failed reports (backoff ×3); every step is
   idempotent and the call is only marked done after the texts go out. A caller
   never gets two text-backs. (A Twilio-side send failure is not retried; the miss
@@ -44,7 +48,7 @@ Caller replies by text ─────▶ gw-reception?src=twilio-sms ▸ inbox 
 - Disclosure is enforced: the greeting always says it's an AI and the call may be
   recorded, even if the client's custom greeting doesn't.
 
-Tests: `deno test -A groundwork/_backend/gw-reception/index.test.ts` (24 cases: auth,
+Tests: `deno test -A groundwork/_backend/gw-reception/index.test.ts` (40 cases: text permission, auth,
 assistant build, fallback, booked call end-to-end, missed call, retries/idempotency,
 non-US/Caribbean blocking, per-number text cap, booking abuse, signed + replayed SMS replies,
 DB-blip retry, switched-off line, missing caller ID, blocked-ID booking, owner's AI switch,
@@ -73,15 +77,15 @@ Apply `../006_gw_reception.sql` (MCP `apply_migration`, SQL editor, or CLI).
      you can continue while it's pending.
    - **Brand: Low-Volume Standard** — $4.50 one-time, for <6,000 texts/day. (Standard is
      $46; Sole Proprietor is for no-EIN businesses.) Needs a brand contact email for 2FA.
-     List **DeSmit Designs** as the brand/DBA name so it matches the texts.
-   - **Campaign: Low-Volume Mixed** — $15 vetting + **$1.50/mo** (a Standard use case like
-     Customer Care is $10/mo; not needed at this volume). Sample message:
-     _"Sorry we missed your call at DeSmit Designs! Reply here with what you need.
-     Reply STOP to opt out."_ Opt-in description: _"Customers call our business line;
-     if we miss the call we send one text to the calling number. Privacy policy:
-     https://lostpinescreative.com/privacy.html"_ (§7 there covers this).
+     Registered as **Lost Pines Creative LLC** (approved 2026-12).
+   - **Campaign: Low-Volume Mixed** — $15 vetting + **$1.50/mo** (plain "Mixed" and
+     Customer Care are $10/mo). Opt-in is the checkbox on `groundwork.html#start` plus
+     the AI's permission question. The sample messages are the texts in this function
+     and in `gw-inquiry-ack`. Changing the question, checkbox or texts means updating
+     the campaign too. Policies: `/privacy.html#sms`, `/terms.html#sms`.
    _Fees verified against Twilio's help center 2026-10-17; re-check the console at checkout._
-4. Create a **Messaging Service**, add the number. Set its incoming-message
+4. Create a **Messaging Service**, add the published number (737), link the campaign, and
+   set its opt-in, opt-out and help replies to the registered wording. Set its incoming-message
    webhook to `https://ekogelnbhggyrychfrta.supabase.co/functions/v1/gw-reception?src=twilio-sms` (HTTP POST).
    _(A toll-free number with toll-free verification is the alternative if 10DLC drags.)_
 
