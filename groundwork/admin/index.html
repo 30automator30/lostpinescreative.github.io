@@ -181,6 +181,28 @@
       </div>
     </div>
 
+    <!-- appointments (text reminders) -->
+    <div class="adm-sect" id="appt-sect" hidden>
+      <h3>Appointments</h3>
+      <p class="inline-note">One reminder text goes out at 10 AM the day before, or 2 hours before if you add it later than that. Replies come to your cell.</p>
+      <div class="inline-note" id="appt-off" hidden><b>Reminders are switched off.</b> You can add appointments, but nothing is texted yet.</div>
+      <div id="cd-appts" style="margin-top:8px"></div>
+      <form id="appt-form" style="margin-top:10px">
+        <div class="grid-2">
+          <div class="field"><label for="appt-name">Name</label><input type="text" id="appt-name" maxlength="80" autocomplete="off"></div>
+          <div class="field"><label for="appt-phone">Mobile</label><input type="tel" id="appt-phone" placeholder="(512) 555-0123" autocomplete="off" required></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label for="appt-what">What for</label><input type="text" id="appt-what" maxlength="60" placeholder="H2C service" autocomplete="off"></div>
+          <div class="field"><label for="appt-when" id="appt-when-label">When</label><input type="datetime-local" id="appt-when" required></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" id="appt-ok" style="width:auto" required> They agreed to get texts from us</label>
+        <div class="error-text" id="appt-error" role="alert"></div>
+        <div style="text-align:right"><button type="button" class="btn btn-ghost btn-sm" id="appt-cancel-edit" hidden>Stop editing</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="appt-save">Save appointment</button></div>
+      </form>
+    </div>
+
     <!-- reports -->
     <div class="adm-sect">
       <h3>Monthly reports</h3>
