@@ -238,7 +238,7 @@ async function openClient(id) {
   }
   editingReportId = null; editingUpdateId = null;
   $("rep-cancel").style.display = "none"; $("rep-add").textContent = "Add report";
-  await Promise.all([loadInts(), loadMsgs(), loadReps(), loadSet(), loadUpdates(), loadFiles(), loadDevs()]);
+  await Promise.all([loadInts(), loadMsgs(), loadReps(), loadSet(), loadUpdates(), loadFiles(), loadDevs(), loadAppts()]);
 }
 
 /* ---------- activity timeline (studio posts; edit/delete) ---------- */
@@ -572,6 +572,85 @@ $("cd-set-save").addEventListener("click", async () => {
   btn.disabled = false;
   if (error) { toast(error.message, "err"); return; }
   toast("Setup saved.", "ok");
+});
+
+/* ---------- appointments: one text reminder each, sent by gw-reception ---------- */
+let editingAppt = null;
+const apptTime = (iso, tz) => new Date(iso).toLocaleString("en-US",
+  { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const apptPhone = (n) => n.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+// Wall-clock time in the line's zone, as a datetime-local value.
+const apptLocal = (iso, tz) => new Date(iso).toLocaleString("sv-SE", { timeZone: tz }).slice(0, 16).replace(" ", "T");
+
+function apptState(a, off) {
+  if (a.cancelled_at) return ["Cancelled", ""];
+  if (a.reminder === "delivered") return ["Delivered", ""];
+  if (a.reminder === "sent") return ["Sent", ""];
+  if (a.reminder === "sending") return ["Not confirmed", "We can't tell if this one went out. Check with them."];
+  if (a.reminder === "failed") return ["Not delivered", "Call them instead."];
+  if (!a.remind_at) return ["No reminder", "Added too close to the appointment for a text."];
+  if (new Date(a.starts_at) <= new Date()) return ["Not sent", ""];
+  return off ? ["Switched off", "Would go out " + apptTime(a.remind_at, a.timezone) + "."]
+    : ["Scheduled", "Reminder goes out " + apptTime(a.remind_at, a.timezone) + "."];
+}
+
+function resetAppt() {
+  editingAppt = null; $("appt-form").reset(); $("appt-error").textContent = "";
+  $("appt-cancel-edit").hidden = true; $("appt-save").textContent = "Save appointment";
+}
+
+async function loadAppts() {
+  const id = current.id;
+  resetAppt(); $("appt-sect").hidden = true;
+  const { data: line } = await sb.from("gw_reception_lines").select("timezone,reminders_enabled").eq("client_id", id).maybeSingle();
+  if (!line || !current || current.id !== id) return; // no phone line to text from
+  const { data, error } = await sb.from("gw_appointments").select("*").eq("client_id", id)
+    .gte("starts_at", new Date(Date.now() - 7 * 86400000).toISOString()).order("starts_at");
+  if (!current || current.id !== id) return;
+  $("appt-sect").hidden = false; $("appt-off").hidden = line.reminders_enabled;
+  $("appt-when-label").textContent = "When (" + new Intl.DateTimeFormat("en-US", { timeZone: line.timezone, timeZoneName: "longGeneric" })
+    .formatToParts().find((x) => x.type === "timeZoneName").value + ")";
+  const box = $("cd-appts");
+  if (error) { box.innerHTML = '<div class="inline-note">Couldn\'t load appointments.</div>'; return; }
+  if (!data.length) { box.innerHTML = '<div class="inline-note">No appointments.</div>'; return; }
+  box.innerHTML = data.map((a) => {
+    const [label, note] = apptState(a, !line.reminders_enabled);
+    const open = a.reminder === "pending" && !a.cancelled_at && new Date(a.starts_at) > new Date();
+    return '<div class="msg-item ' + (open ? "" : "handled") + '"><div class="msg-top"><span class="badge ' + (open ? "new" : "handled") + '">' + label + "</span>" +
+      "<b>" + escapeHtml(a.name || apptPhone(a.phone)) + '</b><span class="spacer" style="flex:1"></span><span class="msg-when">' + apptTime(a.starts_at, a.timezone) + "</span></div>" +
+      '<div class="msg-body">' + escapeHtml([a.what, a.name ? apptPhone(a.phone) : null, note].filter(Boolean).join(" · ")) + "</div>" +
+      (open ? '<div class="row" style="margin-top:8px;gap:6px"><button class="btn btn-ghost btn-sm" data-ae="' + a.id + '">Edit</button>' +
+        '<button class="btn btn-danger btn-sm" data-ac="' + a.id + '">Cancel appointment</button></div>' : "") + "</div>";
+  }).join("");
+  box.querySelectorAll("[data-ae]").forEach((b) => b.addEventListener("click", () => {
+    const a = data.find((x) => x.id === b.dataset.ae);
+    editingAppt = a.id;
+    $("appt-name").value = a.name || ""; $("appt-phone").value = apptPhone(a.phone); $("appt-what").value = a.what || "";
+    $("appt-when").value = apptLocal(a.starts_at, a.timezone); $("appt-ok").checked = true;
+    $("appt-cancel-edit").hidden = false; $("appt-save").textContent = "Save changes"; $("appt-error").textContent = "";
+    $("appt-name").focus();
+  }));
+  box.querySelectorAll("[data-ac]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Cancel this appointment? No reminder will go out. The customer isn't told.")) return;
+    const { error } = await sb.rpc("gw_cancel_appointment", { p_id: b.dataset.ac });
+    if (error) toast(error.message, "err"); else toast("Appointment cancelled. Let the customer know.", "ok");
+    loadAppts();
+  }));
+}
+// A different number needs its own OK.
+$("appt-phone").addEventListener("input", () => { if (editingAppt) $("appt-ok").checked = false; });
+$("appt-cancel-edit").addEventListener("click", resetAppt);
+$("appt-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("appt-save"); btn.disabled = true; $("appt-error").textContent = "";
+  const { data, error } = await sb.rpc("gw_save_appointment", {
+    p_id: editingAppt, p_client: current.id, p_name: $("appt-name").value, p_phone: $("appt-phone").value,
+    p_what: $("appt-what").value, p_local: $("appt-when").value, p_agreed: $("appt-ok").checked,
+  });
+  btn.disabled = false;
+  if (error) { $("appt-error").textContent = error.message; return; }
+  toast(data.remind_at ? "Saved." : "Saved, but it's too close to the appointment for a reminder.", "ok");
+  loadAppts();
 });
 
 /* phones (Text-Back app) — the token hash is never selected */
