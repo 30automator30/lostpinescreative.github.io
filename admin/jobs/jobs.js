@@ -119,6 +119,9 @@ async function openJob(id) {
   $("jb-title").textContent = current.what;
   $("jb-phone").value = fmtPhone(current.phone); $("jb-name").value = current.name || ""; $("jb-what").value = current.what;
   $("jb-quote").value = current.quote ?? ""; $("jb-meet").value = current.meet || ""; $("jb-notes").value = current.notes || "";
+  // Clear the last card's money and texts now, so nothing from it can be clicked under this job.
+  $("jb-money").innerHTML = ""; $("jb-paid-line").textContent = "";
+  $("jb-entries").innerHTML = $("jb-texts").innerHTML = '<div class="empty">Loading…</div>';
   renderSteps(); open("job-modal");
   await Promise.all([loadJobMoney(), loadTexts()]);
 }
