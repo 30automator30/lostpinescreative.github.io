@@ -8,6 +8,8 @@
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { initAuth, isRecovering } from "/portal-auth.js";
+import { jobMoney, money as usd } from "/admin/jobs/jobs-lib.js";
+import { fetchAll } from "/admin/trading-post/tp-lib.js";
 
 const CFG = window.LPC_CONFIG || {};
 const CONFIGURED = CFG.SUPABASE_URL && CFG.SUPABASE_URL.indexOf("REPLACE_ME") === -1;
@@ -55,7 +57,7 @@ async function enterDash() {
   showView("view-dash");
   const first = (user.email || "").split("@")[0];
   $("greeting").textContent = first ? "Signed in as " + user.email : "";
-  await Promise.all([loadSummary(), load(), loadRequests()]);
+  await Promise.all([loadSummary(), load(), loadRequests(), loadJobsKpi()]);
   subscribe();
 }
 
@@ -99,6 +101,18 @@ function setKpi(key, big, bigLabel, subs) {
   $("k-" + key).nextElementSibling.innerHTML =
     (bigLabel ? '<span style="color:var(--text-dim)">' + esc(bigLabel) + "</span>" : "") +
     subs.filter((s) => s.n > 0).map((s) => ' · <span class="hot">' + s.n + "</span> " + esc(s.label)).join("");
+}
+
+/* ---------- jobs tile: open jobs + profit this year ---------- */
+async function loadJobsKpi() {
+  const y = new Date().getFullYear();
+  const [open, led] = await Promise.all([
+    cnt("lpc_jobs", (q) => q.in("status", ["new", "quoted", "approved"])),
+    fetchAll((a, b) => sb.from("lpc_ledger").select("id,kind,amount").gte("on_date", y + "-01-01").lte("on_date", y + "-12-31").order("id").range(a, b)),
+  ]);
+  if (led.error) return;
+  $("k-jobs").textContent = String(open ?? "—");
+  $("k-jobs").nextElementSibling.innerHTML = '<span style="color:var(--text-dim)">open · ' + esc(usd(jobMoney(led.data).profit)) + " profit " + y + "</span>";
 }
 
 /* ---------- assets (merged from Ops) ---------- */
