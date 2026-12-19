@@ -157,7 +157,9 @@ $("jb-delete").addEventListener("click", async () => {
 });
 
 async function loadJobMoney() {
-  const { data, error } = await sb.from("lpc_ledger").select("*").eq("job_id", current.id).order("on_date");
+  const id = current.id;
+  const { data, error } = await sb.from("lpc_ledger").select("*").eq("job_id", id).order("on_date");
+  if (!current || current.id !== id) return; // another job was opened meanwhile
   if (error) { $("jb-entries").innerHTML = '<div class="empty">' + esc(error.message) + "</div>"; return; }
   const m = jobMoney(data);
   $("jb-money").innerHTML = `<div><span>In</span><b class="amt">${money(m.income)}</b></div>
@@ -172,8 +174,11 @@ async function loadTexts() {
   const box = $("jb-texts");
   if (!current.phone) { box.innerHTML = '<div class="empty">Add their phone number to see texts.</div>'; return; }
   if (!lpcClient) { box.innerHTML = '<div class="empty">The 737 line wasn\'t found.</div>'; return; }
-  const { data, error } = await sb.from("gw_messages").select("body,created_at,meta").eq("client_id", lpcClient)
-    .eq("from_phone", current.phone).in("meta->>channel", ["sms", "sms_reply"]).order("created_at").limit(200);
+  const id = current.id;
+  const res = await sb.from("gw_messages").select("body,created_at,meta").eq("client_id", lpcClient)
+    .eq("from_phone", current.phone).in("meta->>channel", ["sms", "sms_reply"]).order("created_at", { ascending: false }).limit(200);
+  if (!current || current.id !== id) return;
+  const error = res.error, data = (res.data || []).reverse(); // newest 200, shown oldest first
   if (error) { box.innerHTML = '<div class="empty">' + esc(error.message) + "</div>"; return; }
   box.innerHTML = data.length ? data.map((t) => {
     const me = t.meta && t.meta.channel === "sms_reply";
