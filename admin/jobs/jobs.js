@@ -110,6 +110,9 @@ $("nj-save").addEventListener("click", async () => {
 });
 
 /* ---------- job card ---------- */
+// Every wait can end after the owner has switched cards: only touch the card if it's still this job.
+const stillOpen = (id) => !!current && current.id === id && $("job-modal").classList.contains("show");
+
 async function openJob(id) {
   current = jobs.find((j) => j.id === id); if (!current) return;
   $("jb-error").textContent = "";
@@ -130,9 +133,11 @@ function renderSteps() {
 
 async function setStatus(st) {
   if (current.status === "paid" && !confirm("This job is marked paid. Change it anyway? Its payment stays in the ledger until you delete it there.")) return;
-  const { data, error } = await sb.from("lpc_jobs").update({ status: st, paid_at: st === "paid" ? current.paid_at : null }).eq("id", current.id).select().single();
+  const id = current.id;
+  const { data, error } = await sb.from("lpc_jobs").update({ status: st, paid_at: st === "paid" ? current.paid_at : null }).eq("id", id).select().single();
   if (error) { toast(error.message, "err"); return; }
-  current = data; renderSteps(); loadJobs();
+  loadJobs();
+  if (stillOpen(id)) { current = data; renderSteps(); }
 }
 
 $("jb-save").addEventListener("click", async () => {
@@ -142,11 +147,14 @@ $("jb-save").addEventListener("click", async () => {
   if (quote != null && !(quote >= 0)) { $("jb-error").textContent = "The quote can't be negative."; return; }
   const patch = { phone, what, quote, name: $("jb-name").value.trim() || null, meet: $("jb-meet").value.trim() || null, notes: $("jb-notes").value.trim() || null };
   if (quote != null && current.status === "new") patch.status = "quoted";
-  const { data, error } = await sb.from("lpc_jobs").update(patch).eq("id", current.id).select().single();
+  const id = current.id;
+  const { data, error } = await sb.from("lpc_jobs").update(patch).eq("id", id).select().single();
+  loadJobs();
+  if (!stillOpen(id)) { if (error) toast("Couldn't save the last job: " + error.message, "err"); return; }
   if (error) { $("jb-error").textContent = error.message; return; }
   const phoneChanged = data.phone !== current.phone;
   current = data; $("jb-title").textContent = data.what; $("jb-error").textContent = ""; renderSteps();
-  toast("Saved.", "ok"); loadJobs(); if (phoneChanged) loadTexts();
+  toast("Saved.", "ok"); if (phoneChanged) loadTexts();
 });
 
 $("jb-delete").addEventListener("click", async () => {
@@ -159,7 +167,7 @@ $("jb-delete").addEventListener("click", async () => {
 async function loadJobMoney() {
   const id = current.id;
   const { data, error } = await sb.from("lpc_ledger").select("*").eq("job_id", id).order("on_date");
-  if (!current || current.id !== id) return; // another job was opened meanwhile
+  if (!stillOpen(id)) return; // another job was opened meanwhile
   if (error) { $("jb-entries").innerHTML = '<div class="empty">' + esc(error.message) + "</div>"; return; }
   const m = jobMoney(data);
   $("jb-money").innerHTML = `<div><span>In</span><b class="amt">${money(m.income)}</b></div>
@@ -177,7 +185,7 @@ async function loadTexts() {
   const id = current.id;
   const res = await sb.from("gw_messages").select("body,created_at,meta").eq("client_id", lpcClient)
     .eq("from_phone", current.phone).in("meta->>channel", ["sms", "sms_reply"]).order("created_at", { ascending: false }).limit(200);
-  if (!current || current.id !== id) return;
+  if (!stillOpen(id)) return;
   const error = res.error, data = (res.data || []).reverse(); // newest 200, shown oldest first
   if (error) { box.innerHTML = '<div class="empty">' + esc(error.message) + "</div>"; return; }
   box.innerHTML = data.length ? data.map((t) => {
@@ -196,13 +204,14 @@ $("pay-save").addEventListener("click", async () => {
   const amt = num($("pay-amount").value);
   if (!(amt > 0)) { $("pay-error").textContent = "Enter the amount paid."; return; }
   $("pay-save").disabled = true;
-  const { error } = await sb.rpc("lpc_job_paid", { p_job: current.id, p_amount: amt, p_method: $("pay-method").value.trim() || null, p_on: $("pay-date").value || today() });
+  const id = current.id;
+  const { error } = await sb.rpc("lpc_job_paid", { p_job: id, p_amount: amt, p_method: $("pay-method").value.trim() || null, p_on: $("pay-date").value || today() });
   $("pay-save").disabled = false;
   if (error) { $("pay-error").textContent = error.message; return; }
   close("pay-modal"); toast("Marked paid.", "ok");
-  const { data } = await sb.from("lpc_jobs").select("*").eq("id", current.id).single();
-  if (data) current = data;
-  renderSteps(); loadJobs(); loadJobMoney(); loadLedger();
+  loadJobs(); loadLedger();
+  const { data } = await sb.from("lpc_jobs").select("*").eq("id", id).single();
+  if (data && stillOpen(id)) { current = data; renderSteps(); loadJobMoney(); }
 });
 
 /* ---------- ledger entries ---------- */
