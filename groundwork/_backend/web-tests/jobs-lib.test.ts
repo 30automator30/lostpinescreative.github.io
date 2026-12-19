@@ -2,7 +2,7 @@
 // Run: deno test -A groundwork/_backend/web-tests/
 import { assertEquals } from "jsr:@std/assert@1";
 // @ts-ignore plain JS module served by the site
-import { fmtPhone, jobMoney, money, normPhone, toCsv, yearSummary } from "../../../admin/jobs/jobs-lib.js";
+import { fmtPhone, jobMoney, mileageAmount, mileageRate, milesIn, money, normPhone, toCsv, yearSummary } from "../../../admin/jobs/jobs-lib.js";
 
 Deno.test("normPhone matches how 737 texts are stored", () => {
   for (const s of ["(512) 555-0123", "512.555.0123", "+1 512 555 0123", "15125550123"]) {
@@ -36,4 +36,20 @@ Deno.test("CSV: text can't become a formula, commas and quotes survive", () => {
   assertEquals(lines[0], "Date,Type,Category,Amount,Description,Paid by/with,Job,Receipt");
   assertEquals(lines[1], `2026-12-18,Expense,Materials & supplies,-12.50,"'=HYPERLINK(""x"")",card,'+Sign,yes`);
   assertEquals(lines[2], `2026-12-18,Income,Job payment,120.00,"Sign, 2 ft",,,`);
+});
+
+Deno.test("mileage uses the IRS rate for the trip's date", () => {
+  assertEquals(mileageRate("2026-06-30"), 0.725);
+  assertEquals(mileageRate("2026-07-01"), 0.76);
+  assertEquals(mileageRate("2024-05-01"), 0.67);
+  assertEquals(mileageRate("2022-12-31"), null);
+  assertEquals(mileageAmount(100, "2022-06-01"), null);
+  assertEquals(mileageAmount(20, "2026-12-18"), 15.2);
+  assertEquals(mileageAmount("12.5", "2026-03-01"), 9.06);
+  assertEquals(mileageAmount(3, "2026-03-01"), 2.18); // 3 x 0.725 = 2.175, half rounds up
+  assertEquals(mileageAmount("", "2026-12-18"), null);
+  assertEquals(mileageAmount(-3, "2026-12-18"), null);
+  assertEquals(milesIn("Mileage: 20 mi, deliver sign"), "20");
+  assertEquals(milesIn("Mileage: 12.5 mi"), "12.5");
+  assertEquals(milesIn("Gas"), "");
 });

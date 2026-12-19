@@ -7,7 +7,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { initAuth, isRecovering } from "/portal-auth.js";
 import { fetchAll } from "/admin/trading-post/tp-lib.js";
-import { CATEGORIES, OPEN, STATUSES, categoryLabel, fmtPhone, jobMoney, money, normPhone, toCsv, yearSummary } from "./jobs-lib.js";
+import { CATEGORIES, OPEN, STATUSES, categoryLabel, fmtPhone, jobMoney, mileageAmount, mileageRate, milesIn, money, normPhone, toCsv, yearSummary } from "./jobs-lib.js";
 
 const CFG = window.LPC_CONFIG || {};
 const CONFIGURED = CFG.SUPABASE_URL && CFG.SUPABASE_URL.indexOf("REPLACE_ME") === -1;
@@ -249,9 +249,30 @@ function openEntry(e, kind, jobId) {
   $("en-desc").value = e ? e.description || "" : ""; $("en-method").value = e ? e.method || "" : "";
   $("en-job").value = e ? e.job_id || "" : jobId || "";
   $("en-file").value = ""; $("en-error").textContent = ""; $("en-delete").hidden = !e;
+  $("en-miles").value = e ? milesIn(e.description) : ""; showMiles();
   renderReceipt();
   open("en-modal"); $("en-amount").focus();
 }
+
+// Car expenses: miles x the IRS rate for the entry's date fills Amount and starts "What for".
+function showMiles() {
+  const on = entryKind === "expense" && $("en-cat").value === "car";
+  $("en-miles-f").hidden = !on;
+  const r = on ? mileageRate($("en-date").value || today()) : null;
+  $("en-miles-hint").textContent = !on ? "" : r ? `IRS rate on this date: $${r}/mile` : "No IRS rate on file for this date: enter the amount yourself.";
+}
+function milesChanged() {
+  if ($("en-miles-f").hidden) return;
+  const m = $("en-miles").value.trim(), amt = mileageAmount(m, $("en-date").value || today());
+  if (amt == null) return;
+  $("en-amount").value = amt.toFixed(2);
+  const d = $("en-desc").value, tag = `Mileage: ${Number(m)} mi`; // ".5" -> "0.5" so milesIn() reads it back
+  if (!d.trim()) $("en-desc").value = tag;
+  else if (milesIn(d)) $("en-desc").value = d.replace(/^Mileage: [\d.]+ mi/, tag);
+}
+$("en-cat").addEventListener("change", () => { showMiles(); milesChanged(); });
+$("en-date").addEventListener("change", () => { showMiles(); milesChanged(); });
+$("en-miles").addEventListener("input", milesChanged);
 
 // Waits can end after the form was closed or reopened on another entry: work on the entry
 // captured at the start, and only touch the form if it's still showing that same opening.
