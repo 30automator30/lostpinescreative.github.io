@@ -44,6 +44,7 @@ Deno.test("mileage uses the IRS rate for the trip's date", () => {
   assertEquals(mileageRate("2024-05-01"), 0.7);
   assertEquals(mileageAmount(20, "2026-12-18"), 15.2);
   assertEquals(mileageAmount("12.5", "2026-03-01"), 9.06);
+  assertEquals(mileageAmount(3, "2026-03-01"), 2.18); // 3 x 0.725 = 2.175, half rounds up
   assertEquals(mileageAmount("", "2026-12-18"), null);
   assertEquals(mileageAmount(-3, "2026-12-18"), null);
   assertEquals(milesIn("Mileage: 20 mi, deliver sign"), "20");

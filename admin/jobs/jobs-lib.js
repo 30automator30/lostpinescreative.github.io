@@ -102,7 +102,7 @@ export function mileageRate(date) {
 /** Miles x rate, to the cent; null when miles isn't a positive number. */
 export function mileageAmount(miles, date) {
   const m = Number(miles);
-  return m > 0 ? Math.round(m * mileageRate(date) * 100) / 100 : null;
+  return m > 0 ? Math.round(+(m * mileageRate(date) * 100).toFixed(6)) / 100 : null; // toFixed: 217.49999 -> 217.5
 }
 /** Miles from a description written as "Mileage: 20 mi ...", else "". */
 export const milesIn = (desc) => (/^Mileage: (\d+(?:\.\d+)?) mi\b/.exec(desc || "") || [, ""])[1];
