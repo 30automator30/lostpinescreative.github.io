@@ -265,7 +265,7 @@ function milesChanged() {
   const m = $("en-miles").value.trim(), amt = mileageAmount(m, $("en-date").value || today());
   if (amt == null) return;
   $("en-amount").value = amt.toFixed(2);
-  const d = $("en-desc").value, tag = `Mileage: ${m} mi`;
+  const d = $("en-desc").value, tag = `Mileage: ${Number(m)} mi`; // ".5" -> "0.5" so milesIn() reads it back
   if (!d.trim()) $("en-desc").value = tag;
   else if (milesIn(d)) $("en-desc").value = d.replace(/^Mileage: [\d.]+ mi/, tag);
 }
