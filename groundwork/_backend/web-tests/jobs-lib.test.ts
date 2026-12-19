@@ -41,7 +41,9 @@ Deno.test("CSV: text can't become a formula, commas and quotes survive", () => {
 Deno.test("mileage uses the IRS rate for the trip's date", () => {
   assertEquals(mileageRate("2026-06-30"), 0.725);
   assertEquals(mileageRate("2026-07-01"), 0.76);
-  assertEquals(mileageRate("2024-05-01"), 0.7);
+  assertEquals(mileageRate("2024-05-01"), 0.67);
+  assertEquals(mileageRate("2022-12-31"), null);
+  assertEquals(mileageAmount(100, "2022-06-01"), null);
   assertEquals(mileageAmount(20, "2026-12-18"), 15.2);
   assertEquals(mileageAmount("12.5", "2026-03-01"), 9.06);
   assertEquals(mileageAmount(3, "2026-03-01"), 2.18); // 3 x 0.725 = 2.175, half rounds up

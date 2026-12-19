@@ -258,7 +258,8 @@ function openEntry(e, kind, jobId) {
 function showMiles() {
   const on = entryKind === "expense" && $("en-cat").value === "car";
   $("en-miles-f").hidden = !on;
-  $("en-miles-hint").textContent = on ? `IRS rate on this date: $${mileageRate($("en-date").value || today())}/mile` : "";
+  const r = on ? mileageRate($("en-date").value || today()) : null;
+  $("en-miles-hint").textContent = !on ? "" : r ? `IRS rate on this date: $${r}/mile` : "No IRS rate on file for this date: enter the amount yourself.";
 }
 function milesChanged() {
   if ($("en-miles-f").hidden) return;

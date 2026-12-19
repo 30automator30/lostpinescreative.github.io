@@ -89,20 +89,22 @@ export function toCsv(entries, jobsById) {
 // IRS business standard mileage rates, $/mile, by start date (newest last). Add a line when the IRS
 // announces a new one. 2026-07-01 is the mid-year raise (IR-2026-29); confirm on irs.gov.
 export const MILEAGE_RATES = [
+  ["2023-01-01", 0.655],
+  ["2024-01-01", 0.67],
   ["2025-01-01", 0.7],
   ["2026-01-01", 0.725],
   ["2026-07-01", 0.76],
 ];
-/** Rate in effect on a "YYYY-MM-DD" date (the oldest rate for earlier dates). */
+/** Rate in effect on a "YYYY-MM-DD" date; null before the first rate on file. */
 export function mileageRate(date) {
-  let rate = MILEAGE_RATES[0][1];
+  let rate = null;
   for (const [from, r] of MILEAGE_RATES) if (String(date) >= from) rate = r;
   return rate;
 }
-/** Miles x rate, to the cent; null when miles isn't a positive number. */
+/** Miles x rate, to the cent; null when miles isn't positive or there's no rate for the date. */
 export function mileageAmount(miles, date) {
-  const m = Number(miles);
-  return m > 0 ? Math.round(+(m * mileageRate(date) * 100).toFixed(6)) / 100 : null; // toFixed: 217.49999 -> 217.5
+  const m = Number(miles), r = mileageRate(date);
+  return m > 0 && r ? Math.round(+(m * r * 100).toFixed(6)) / 100 : null; // toFixed: 217.49999 -> 217.5
 }
 /** Miles from a description written as "Mileage: 20 mi ...", else "". */
 export const milesIn = (desc) => (/^Mileage: (\d+(?:\.\d+)?) mi\b/.exec(desc || "") || [, ""])[1];
