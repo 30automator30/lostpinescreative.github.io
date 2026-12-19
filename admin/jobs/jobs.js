@@ -159,9 +159,11 @@ $("jb-save").addEventListener("click", async () => {
 
 $("jb-delete").addEventListener("click", async () => {
   if (!confirm("Delete this job? Its money stays in the ledger, just without the job.")) return;
-  const { error } = await sb.from("lpc_jobs").delete().eq("id", current.id);
+  const id = current.id;
+  const { error } = await sb.from("lpc_jobs").delete().eq("id", id);
   if (error) { toast(error.message, "err"); return; }
-  close("job-modal"); toast("Job deleted.", "ok"); loadJobs(); loadLedger();
+  if (stillOpen(id)) close("job-modal");
+  toast("Job deleted.", "ok"); loadJobs(); loadLedger();
 });
 
 async function loadJobMoney() {
@@ -207,8 +209,10 @@ $("pay-save").addEventListener("click", async () => {
   const id = current.id;
   const { error } = await sb.rpc("lpc_job_paid", { p_job: id, p_amount: amt, p_method: $("pay-method").value.trim() || null, p_on: $("pay-date").value || today() });
   $("pay-save").disabled = false;
-  if (error) { $("pay-error").textContent = error.message; return; }
-  close("pay-modal"); toast("Marked paid.", "ok");
+  const here = stillOpen(id) && $("pay-modal").classList.contains("show");
+  if (error) { if (here) $("pay-error").textContent = error.message; else toast(error.message, "err"); return; }
+  if (here) close("pay-modal");
+  toast("Marked paid.", "ok");
   loadJobs(); loadLedger();
   const { data } = await sb.from("lpc_jobs").select("*").eq("id", id).single();
   if (data && stillOpen(id)) { current = data; renderSteps(); loadJobMoney(); }
@@ -232,7 +236,7 @@ function fillJobSelect() {
 }
 
 function openEntry(e, kind, jobId) {
-  entry = e || null; entryKind = e ? e.kind : kind;
+  formSeq++; entry = e || null; entryKind = e ? e.kind : kind;
   $("en-title").textContent = (e ? "Edit " : "") + (entryKind === "income" ? "income" : "expense");
   $("en-title").textContent = $("en-title").textContent[0].toUpperCase() + $("en-title").textContent.slice(1);
   $("en-cat").innerHTML = CATEGORIES.filter((c) => c.kind === entryKind).map((c) => `<option value="${c.value}">${esc(c.label)}</option>`).join("");
@@ -246,24 +250,30 @@ function openEntry(e, kind, jobId) {
   open("en-modal"); $("en-amount").focus();
 }
 
+// Waits can end after the form was closed or reopened on another entry: work on the entry
+// captured at the start, and only touch the form if it's still showing that same opening.
+let formSeq = 0;
+const sameForm = (seq) => seq === formSeq && $("en-modal").classList.contains("show");
+const formFail = (seq, msg) => (sameForm(seq) ? ($("en-error").textContent = msg) : toast(msg, "err"));
+
 function renderReceipt() {
   const box = $("en-rcpt");
   if (!entry || !entry.receipt_path) { box.innerHTML = ""; return; }
   box.innerHTML = '<button type="button" class="btn btn-ghost btn-sm" id="rc-view">View receipt</button><button type="button" class="btn btn-ghost btn-sm" id="rc-rm">Remove</button>';
   $("rc-view").addEventListener("click", async () => {
-    const w = window.open("", "_blank");
-    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(entry.receipt_path, 300);
+    const w = window.open("", "_blank"), path = entry.receipt_path;
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 300);
     if (error || !data) { if (w) w.close(); toast("Couldn't open the receipt.", "err"); return; }
     if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
   });
   $("rc-rm").addEventListener("click", async () => {
     if (!confirm("Remove this receipt?")) return;
-    const old = entry.receipt_path;
-    const { data, error } = await sb.from("lpc_ledger").update({ receipt_path: null }).eq("id", entry.id).select().single();
-    if (error || !data) { $("en-error").textContent = "Couldn't remove the receipt: " + (error ? error.message : "not saved"); return; }
-    entry = data;
+    const seq = formSeq, e = entry, old = e.receipt_path;
+    const { data, error } = await sb.from("lpc_ledger").update({ receipt_path: null }).eq("id", e.id).select().single();
+    if (error || !data) { formFail(seq, "Couldn't remove the receipt: " + (error ? error.message : "not saved")); return; }
     await sb.storage.from(BUCKET).remove([old]);
-    renderReceipt(); refreshMoney();
+    if (sameForm(seq)) { entry = data; renderReceipt(); }
+    refreshMoney();
   });
 }
 
@@ -289,35 +299,39 @@ $("en-save").addEventListener("click", async () => {
   if (file && file.size > 25 * 1024 * 1024) { $("en-error").textContent = "That file is too big (25 MB max)."; return; }
   const row = { kind: entryKind, amount: amt, on_date: $("en-date").value || today(), category: $("en-cat").value,
     description: $("en-desc").value.trim() || null, method: $("en-method").value.trim() || null, job_id: $("en-job").value || null };
+  const seq = formSeq, e = entry;
   $("en-save").disabled = true;
   try {
-    const q = entry ? sb.from("lpc_ledger").update(row).eq("id", entry.id) : sb.from("lpc_ledger").insert(row);
+    const q = e ? sb.from("lpc_ledger").update(row).eq("id", e.id) : sb.from("lpc_ledger").insert(row);
     const { data, error } = await q.select().single();
-    if (error) { $("en-error").textContent = error.message; return; }
-    entry = data;
+    if (error) { formFail(seq, error.message); return; }
+    if (sameForm(seq)) entry = data; // a retry after a receipt problem updates this row, not a new one
     if (file) {
       const { blob, ext, type } = await shrink(file);
-      if (blob.size > 10 * 1024 * 1024) { $("en-error").textContent = "Saved, but the receipt is over 10 MB. Try a photo instead."; refreshMoney(); return; }
+      if (blob.size > 10 * 1024 * 1024) { formFail(seq, "Saved, but the receipt is over 10 MB. Try a photo instead."); refreshMoney(); return; }
       const path = `${data.id}/${Date.now()}.${ext}`;
       const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: type });
-      if (up.error) { $("en-error").textContent = "Saved, but the receipt didn't upload: " + up.error.message; refreshMoney(); return; }
+      if (up.error) { formFail(seq, "Saved, but the receipt didn't upload: " + up.error.message); refreshMoney(); return; }
       const link = await sb.from("lpc_ledger").update({ receipt_path: path }).eq("id", data.id);
       if (link.error) {
         await sb.storage.from(BUCKET).remove([path]);
-        $("en-error").textContent = "Saved, but the receipt couldn't be attached: " + link.error.message; refreshMoney(); return;
+        formFail(seq, "Saved, but the receipt couldn't be attached: " + link.error.message); refreshMoney(); return;
       }
       if (data.receipt_path) await sb.storage.from(BUCKET).remove([data.receipt_path]);
     }
-    close("en-modal"); toast("Saved.", "ok"); refreshMoney();
+    if (sameForm(seq)) close("en-modal");
+    toast("Saved.", "ok"); refreshMoney();
   } finally { $("en-save").disabled = false; }
 });
 
 $("en-delete").addEventListener("click", async () => {
-  if (!entry || !confirm("Delete this entry" + (entry.receipt_path ? " and its receipt" : "") + "?")) return;
-  const { error } = await sb.from("lpc_ledger").delete().eq("id", entry.id);
-  if (error) { $("en-error").textContent = error.message; return; }
-  if (entry.receipt_path) await sb.storage.from(BUCKET).remove([entry.receipt_path]);
-  close("en-modal"); toast("Deleted.", "ok"); refreshMoney();
+  const seq = formSeq, e = entry;
+  if (!e || !confirm("Delete this entry" + (e.receipt_path ? " and its receipt" : "") + "?")) return;
+  const { error } = await sb.from("lpc_ledger").delete().eq("id", e.id);
+  if (error) { formFail(seq, error.message); return; }
+  if (e.receipt_path) await sb.storage.from(BUCKET).remove([e.receipt_path]);
+  if (sameForm(seq)) close("en-modal");
+  toast("Deleted.", "ok"); refreshMoney();
 });
 
 function refreshMoney() { loadLedger(); if ($("job-modal").classList.contains("show") && current) loadJobMoney(); }
