@@ -85,3 +85,24 @@ export function toCsv(entries, jobsById) {
   }
   return lines.join("\r\n") + "\r\n";
 }
+
+// IRS business standard mileage rates, $/mile, by start date (newest last). Add a line when the IRS
+// announces a new one. 2026-07-01 is the mid-year raise (IR-2026-29); confirm on irs.gov.
+export const MILEAGE_RATES = [
+  ["2025-01-01", 0.7],
+  ["2026-01-01", 0.725],
+  ["2026-07-01", 0.76],
+];
+/** Rate in effect on a "YYYY-MM-DD" date (the oldest rate for earlier dates). */
+export function mileageRate(date) {
+  let rate = MILEAGE_RATES[0][1];
+  for (const [from, r] of MILEAGE_RATES) if (String(date) >= from) rate = r;
+  return rate;
+}
+/** Miles x rate, to the cent; null when miles isn't a positive number. */
+export function mileageAmount(miles, date) {
+  const m = Number(miles);
+  return m > 0 ? Math.round(m * mileageRate(date) * 100) / 100 : null;
+}
+/** Miles from a description written as "Mileage: 20 mi ...", else "". */
+export const milesIn = (desc) => (/^Mileage: (\d+(?:\.\d+)?) mi\b/.exec(desc || "") || [, ""])[1];
