@@ -17,6 +17,7 @@ const LINE = "+17372256744"; // the studio's public number; its texts show on jo
 const BUCKET = "lpc-receipts";
 const $ = (id) => document.getElementById(id);
 
+let ledgerReq = 0, ledgerYear = null;
 let user = null, jobs = [], lpcClient = null, current = null, entry = null, entryKind = "expense", ledgerRows = [];
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -243,9 +244,11 @@ function renderReceipt() {
   });
   $("rc-rm").addEventListener("click", async () => {
     if (!confirm("Remove this receipt?")) return;
-    await sb.storage.from(BUCKET).remove([entry.receipt_path]);
-    const { data } = await sb.from("lpc_ledger").update({ receipt_path: null }).eq("id", entry.id).select().single();
-    if (data) entry = data;
+    const old = entry.receipt_path;
+    const { data, error } = await sb.from("lpc_ledger").update({ receipt_path: null }).eq("id", entry.id).select().single();
+    if (error || !data) { $("en-error").textContent = "Couldn't remove the receipt: " + (error ? error.message : "not saved"); return; }
+    entry = data;
+    await sb.storage.from(BUCKET).remove([old]);
     renderReceipt(); refreshMoney();
   });
 }
@@ -317,11 +320,13 @@ function fillYears() {
 $("year").addEventListener("change", () => loadLedger());
 
 async function loadLedger() {
-  const y = $("year").value;
+  const y = $("year").value, req = ++ledgerReq;
+  $("csv").disabled = true;
   const { data, error } = await fetchAll((a, b) => sb.from("lpc_ledger").select("*").gte("on_date", `${y}-01-01`).lte("on_date", `${y}-12-31`)
     .order("on_date", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b));
+  if (req !== ledgerReq) return; // a newer year was picked meanwhile
   if (error) { $("l-list").innerHTML = '<div class="empty">Couldn\'t load the ledger: ' + esc(error.message) + "</div>"; return; }
-  ledgerRows = data;
+  ledgerRows = data; ledgerYear = y; $("csv").disabled = false;
   const s = yearSummary(data);
   $("l-totals").innerHTML = `<div><span>Money in</span><b class="amt">${money(s.income)}</b></div>
     <div><span>Spent</span><b class="amt">${money(s.expense)}</b></div>
@@ -339,6 +344,6 @@ $("csv").addEventListener("click", () => {
   const rows = [...ledgerRows].sort((a, b) => (a.on_date < b.on_date ? -1 : a.on_date > b.on_date ? 1 : 0));
   const blob = new Blob(["﻿" + toCsv(rows, byId)], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = `lost-pines-ledger-${$("year").value}.csv`;
+  a.href = URL.createObjectURL(blob); a.download = `lost-pines-ledger-${ledgerYear}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
