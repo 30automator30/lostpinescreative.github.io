@@ -9,6 +9,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { initAuth, isRecovering } from "/portal-auth.js";
 import { jobMoney, money as usd } from "/admin/jobs/jobs-lib.js";
+import { fetchAll } from "/admin/trading-post/tp-lib.js";
 
 const CFG = window.LPC_CONFIG || {};
 const CONFIGURED = CFG.SUPABASE_URL && CFG.SUPABASE_URL.indexOf("REPLACE_ME") === -1;
@@ -107,7 +108,7 @@ async function loadJobsKpi() {
   const y = new Date().getFullYear();
   const [open, led] = await Promise.all([
     cnt("lpc_jobs", (q) => q.in("status", ["new", "quoted", "approved"])),
-    sb.from("lpc_ledger").select("kind,amount").gte("on_date", y + "-01-01").lte("on_date", y + "-12-31").limit(5000),
+    fetchAll((a, b) => sb.from("lpc_ledger").select("id,kind,amount").gte("on_date", y + "-01-01").lte("on_date", y + "-12-31").order("id").range(a, b)),
   ]);
   if (led.error) return;
   $("k-jobs").textContent = String(open ?? "—");

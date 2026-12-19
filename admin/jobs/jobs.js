@@ -6,6 +6,7 @@
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { initAuth, isRecovering } from "/portal-auth.js";
+import { fetchAll } from "/admin/trading-post/tp-lib.js";
 import { CATEGORIES, OPEN, STATUSES, categoryLabel, fmtPhone, jobMoney, money, normPhone, toCsv, yearSummary } from "./jobs-lib.js";
 
 const CFG = window.LPC_CONFIG || {};
@@ -74,7 +75,7 @@ window.addEventListener("hashchange", () => selectTab(location.hash.slice(1)));
 
 /* ---------- jobs list ---------- */
 async function loadJobs() {
-  const { data, error } = await sb.from("lpc_jobs").select("*").order("updated_at", { ascending: false }).limit(500);
+  const { data, error } = await fetchAll((a, b) => sb.from("lpc_jobs").select("*").order("updated_at", { ascending: false }).order("id").range(a, b));
   if (error) { $("jobs-open").innerHTML = '<div class="empty">Couldn\'t load jobs: ' + esc(error.message) + "</div>"; return; }
   jobs = data;
   const row = (j) => {
@@ -283,8 +284,12 @@ $("en-save").addEventListener("click", async () => {
       const path = `${data.id}/${Date.now()}.${ext}`;
       const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: type });
       if (up.error) { $("en-error").textContent = "Saved, but the receipt didn't upload: " + up.error.message; refreshMoney(); return; }
+      const link = await sb.from("lpc_ledger").update({ receipt_path: path }).eq("id", data.id);
+      if (link.error) {
+        await sb.storage.from(BUCKET).remove([path]);
+        $("en-error").textContent = "Saved, but the receipt couldn't be attached: " + link.error.message; refreshMoney(); return;
+      }
       if (data.receipt_path) await sb.storage.from(BUCKET).remove([data.receipt_path]);
-      await sb.from("lpc_ledger").update({ receipt_path: path }).eq("id", data.id);
     }
     close("en-modal"); toast("Saved.", "ok"); refreshMoney();
   } finally { $("en-save").disabled = false; }
@@ -313,8 +318,8 @@ $("year").addEventListener("change", () => loadLedger());
 
 async function loadLedger() {
   const y = $("year").value;
-  const { data, error } = await sb.from("lpc_ledger").select("*").gte("on_date", `${y}-01-01`).lte("on_date", `${y}-12-31`)
-    .order("on_date", { ascending: false }).order("created_at", { ascending: false }).limit(5000);
+  const { data, error } = await fetchAll((a, b) => sb.from("lpc_ledger").select("*").gte("on_date", `${y}-01-01`).lte("on_date", `${y}-12-31`)
+    .order("on_date", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b));
   if (error) { $("l-list").innerHTML = '<div class="empty">Couldn\'t load the ledger: ' + esc(error.message) + "</div>"; return; }
   ledgerRows = data;
   const s = yearSummary(data);
