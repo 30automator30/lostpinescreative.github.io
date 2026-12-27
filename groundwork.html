@@ -26,7 +26,7 @@ if (/FBAN|FBAV|FB_IAB|FBIOS|Instagram/.test(navigator.userAgent)) document.docum
 :root {
     --bg: #0b1210; --surface: #111f1b; --raised: #16291f; --border: #24403a; --text: #e2e8e6;
     --muted: #a3b3af; --warm-hi: #f3d3bb; --trace: #2f7a62; --tile: #0d1c18; --energy: #ffd089; --r1: #143a2e; --r2: #102f26; --r3: #0c251d; --r4: #091c16; --land-amber: #a58a5c; --land-amber-hi: #c9b184; --land-green: #4f7f6b; --pine: #05110c; --pine2: #081c14; --warm-glow: #f0b45e; --accent: #4a9e7e; --accent-hi: #5fb896; --warm: #d4956a;
-    --bar: 62px; --rail: 70px; --gap: 72px;
+    --bar: 72px; --rail: 70px; --gap: 72px;
     --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -50,21 +50,19 @@ h2 { font-size: clamp(1.9rem, 3.4vw, 3rem); margin-bottom: 12px; }
 .cta .btn:not(.go):hover { border-color: var(--energy); }
 
 /* Top bar */
-.bar { flex: 0 0 var(--bar); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; }
-.home { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 600; }
-.home img { width: 36px; height: 31px; }
-.lp, .gw { display: flex; flex-direction: column; line-height: 1.05; text-transform: uppercase; font-stretch: 118%; letter-spacing: .14em; font-size: .92rem; font-weight: 600; }
-.lp small { font-size: .62rem; letter-spacing: .34em; font-weight: 500; color: var(--muted); text-align: center; }
-.gw { color: var(--accent-hi); padding-left: 16px; margin-left: 6px; border-left: 1px solid var(--trace); }
-.gw small { font-size: .56rem; letter-spacing: .13em; font-weight: 500; color: var(--muted); margin-top: 3px; }
-.bar nav { display: flex; align-items: center; gap: 18px; }
-.ct { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; background: none; border: 0; font: inherit; font-size: .92rem; font-weight: 600; color: var(--text); text-decoration: none; cursor: pointer; white-space: nowrap; }
-.ct svg { width: 19px; height: 19px; fill: none; stroke: var(--accent-hi); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ct:hover { color: var(--accent-hi); }
+.bar { flex: 0 0 var(--bar); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; background: rgba(11, 18, 16, .9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(239, 233, 207, .18); }
+/* Same bar as the home page and /desmitdesigns/ */
+.home { display: flex; align-items: center; gap: 12px; color: #efe9cf; text-decoration: none; font-weight: 700; font-size: clamp(.92rem, 3.6vw, 1.15rem); letter-spacing: 1px; white-space: nowrap; }
+.home img { width: 32px; height: 32px; }
+.bar nav { display: flex; align-items: center; gap: 32px; font-size: .95rem; font-weight: 500; text-transform: uppercase; letter-spacing: 1px; }
+.bar nav a, .ct { color: #c9c6ad; text-decoration: none; transition: color .3s; }
+.bar nav a:hover, .ct:hover { color: #efe9cf; }
+.ct { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; background: none; border: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; white-space: nowrap; }
+.ct svg { display: none; width: 19px; height: 19px; fill: none; stroke: #efe9cf; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* The header's Chat button replaces the assistant's floating launcher, which would sit on the rail */
 .gwa-launch { display: none !important; }
-.bar nav a:first-child { color: var(--muted); text-decoration: none; font-size: .92rem; }
-.bar .btn { padding: 8px 15px; font-size: .92rem; }
+.bar .pill { background: #efe9cf; color: #12140c; padding: 8px 20px; border-radius: 999px; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.bar .pill:hover { color: #12140c; box-shadow: 0 0 16px rgba(207, 169, 87, .24); }
 
 /* The row of windows */
 .track {
@@ -298,8 +296,8 @@ label.f small { color: var(--muted); font-size: .8rem; }
     .readout { min-height: 64px; margin-top: 12px; }
 }
 
-@media (max-width: 1180px) { .gw small { display: none; } .ct:not([href^="tel"]) span { display: none; } }
-@media (max-width: 960px) { .bar nav a:first-child, .ct span { display: none; } .ct { padding: 0 8px; } }
+@media (max-width: 1100px) { .bar nav { gap: 22px; } }
+@media (max-width: 960px) { .bar nav a:first-child, .ct span { display: none; } .ct svg { display: block; } .ct { padding: 0 8px; } }
 
 /* Tablet portrait: keep swiping, stack window one */
 @media (max-width: 980px) {
@@ -314,11 +312,10 @@ label.f small { color: var(--muted); font-size: .8rem; }
 @media (max-width: 760px) {
     :root { --bar: 52px; --rail: 54px; --gap: 16px; }
     .bar { padding: 0 16px; }
-    .bar nav a:first-child, .lp, .gw small, .where, .cta .btn:not(.go), .land, #ricon { display: none; }
-    .gw { border: 0; padding: 0; margin: 0; font-size: .86rem; }
+    .bar nav a:first-child, .where, .cta .btn:not(.go), .land, #ricon { display: none; }
     .win { --cut: 14px; }
     .copy .lede, .cta { margin-left: 0; }
-    .bar .btn { display: none; }
+    .bar .pill { display: none; }
     .bar nav { gap: 4px; }
     .ct { min-width: 44px; justify-content: center; padding: 0; }
     .ct svg { width: 22px; height: 22px; }
@@ -607,11 +604,6 @@ h2 { font-size: clamp(2.2rem, 3.6vw, 3.5rem); }
 .steps h3, .shop h3 { font-size: 1.8rem; line-height: 1.1; }
 .tier .price { font-family: var(--serif); font-weight: 400; font-stretch: 100%; font-size: 1.9rem; }
 .chip b { font-size: clamp(1.25rem, 1.9vw, 1.7rem); line-height: 1.02; letter-spacing: 0; }
-.lp, .gw { text-transform: none; font-family: var(--serif); font-stretch: 100%; letter-spacing: 0; font-size: 1.25rem; font-weight: 400; }
-.lp { flex-direction: row; gap: 5px; }
-.lp small { font-size: inherit; letter-spacing: 0; color: inherit; font-weight: 400; }
-.gw { font-style: italic; color: var(--accent); }
-.gw small { display: none; }
 
 /* Buttons match the home page */
 .btn { border-radius: 999px; background: rgba(6, 10, 7, .45); border-color: var(--border); }
@@ -648,8 +640,8 @@ h2 { font-size: clamp(2.2rem, 3.6vw, 3.5rem); }
 </head>
 <body>
 <header class="bar">
-    <a class="home" href="index.html"><img src="mark.svg" alt="" width="36" height="31"><span class="lp">Lost Pines<small>Creative</small></span><span class="gw">Groundwork<small>Business systems, built together</small></span></a>
-    <nav aria-label="Contact"><a href="groundwork/portal/">Client login</a><a class="ct" href="tel:+17372256744" aria-label="Call (737) 225-6744"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h3l2 5-2.500 1.500a11 11 0 0 0 5.500 5.500l1.500-2.500 5 2v3a3 3 0 0 1-3.300 3A17 17 0 0 1 3.500 6.300 3 3 0 0 1 6 3z"/></svg><span>(737) 225-6744</span></a><a class="ct" href="mailto:ddesmit@lostpinescreative.com" aria-label="Email ddesmit@lostpinescreative.com" title="ddesmit@lostpinescreative.com"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.500 7l8.500 6 8.500-6"/></svg><span>Email</span></a><button class="ct" id="chat" type="button" aria-label="Chat with the assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Chat</span></button><a class="btn" href="#start">Book a free audit</a></nav>
+    <a class="home" href="index.html"><img src="mark.svg" alt="" width="32" height="32"><span>Lost Pines Creative</span></a>
+    <nav aria-label="Contact"><a href="groundwork/portal/">Client login</a><a class="ct" href="tel:+17372256744" aria-label="Call (737) 225-6744"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h3l2 5-2.500 1.500a11 11 0 0 0 5.500 5.500l1.500-2.500 5 2v3a3 3 0 0 1-3.300 3A17 17 0 0 1 3.500 6.300 3 3 0 0 1 6 3z"/></svg><span>(737) 225-6744</span></a><button class="ct" id="chat" type="button" aria-label="Chat with the assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Chat</span></button><a class="pill" href="#start">Book a free audit</a></nav>
 </header>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="gw" viewBox="0 0 512 512"><g fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><circle cx="256" cy="256" r="196"/><line x1="70" y1="316" x2="442" y2="316"/><path d="M256,112 Q268,150 302,190 L284,182 Q300,208 320,238 L300,230 Q320,254 340,282 L268,282 L268,316 L244,316 L244,282 L172,282 Q192,254 212,230 L192,238 Q212,208 228,182 L210,190 Q244,150 256,112 Z"/><g stroke-width="6"><path d="M256,316 C256,350 256,372 256,400"/><path d="M256,316 C272,346 280,364 282,388"/><path d="M256,316 C240,346 232,364 230,388"/><path d="M256,316 C280,340 296,356 306,384"/><path d="M256,316 C232,340 216,356 206,384"/><path d="M256,316 C300,336 330,350 350,368"/><path d="M256,316 C212,336 182,350 162,368"/><path d="M256,316 C296,330 340,340 372,352"/><path d="M256,316 C216,330 172,340 140,352"/></g></g></symbol></svg>
