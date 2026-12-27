@@ -636,6 +636,63 @@ h2 { font-size: clamp(2.2rem, 3.6vw, 3.5rem); }
 .iab .dim { opacity: .4; }
 .iab .lens { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .iab .link::after { animation: none; }
+/* Service modal: grows out of the Your business chip */
+@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.svc { position: fixed; inset: 0; margin: auto; width: min(760px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 24px)); padding: 0; border: 0; background: none; color: var(--text); overflow: visible; }
+.svc::backdrop { background: rgba(4, 8, 6, .62); -webkit-backdrop-filter: blur(6px) saturate(.8); backdrop-filter: blur(6px) saturate(.8); }
+.svc[open]::backdrop { animation: svcFade .45s ease both; }
+.svc.closing::backdrop { animation: svcFade .3s ease reverse both; }
+@keyframes svcFade { from { opacity: 0; } }
+.svc-in { --cut: 26px; position: relative; isolation: isolate; display: flex; flex-direction: column; max-height: inherit; overflow: hidden; border-radius: var(--cut); padding: 1.5px; background: var(--trace); box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 60px rgba(207, 169, 87, .08); }
+/* A spark runs the edge like current on a trace */
+.svc-in::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: conic-gradient(from var(--a), transparent 0 70%, rgba(226, 201, 136, .25) 80%, var(--energy) 88%, transparent 92%); animation: svcRun 5s linear infinite; }
+.svc-in::after { content: ""; position: absolute; inset: 1.5px; z-index: -1; border-radius: calc(var(--cut) - 1.5px); background: radial-gradient(120% 80% at 50% 0%, rgba(207, 169, 87, .1), transparent 60%), linear-gradient(#0d1510, #080d0a); }
+@keyframes svcRun { to { --a: 360deg; } }
+.svc-roots { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; overflow: visible; }
+.svc-roots path { fill: none; stroke: var(--accent); stroke-width: 1.3; stroke-linecap: round; opacity: .4; vector-effect: non-scaling-stroke; }
+.svc-roots path.hot { stroke: var(--energy); opacity: .55; stroke-dasharray: 3 14; animation: svcFlow 2.6s linear infinite; }
+.svc-roots circle { fill: var(--energy); opacity: .7; animation: svcBreath 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.svc-roots circle:nth-of-type(2n) { animation-delay: -1.1s; } .svc-roots circle:nth-of-type(3n) { animation-delay: -2.2s; }
+@keyframes svcFlow { to { stroke-dashoffset: -34; } }
+@keyframes svcBreath { 50% { opacity: .2; scale: .55; } }
+.svc-x { position: absolute; top: 14px; right: 14px; z-index: 2; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(239, 233, 207, .18); background: rgba(6, 10, 7, .6); color: var(--text); cursor: pointer; transition: border-color .2s, rotate .3s var(--ease); }
+.svc-x:hover { border-color: var(--accent-hi); rotate: 90deg; }
+.svc-x svg, .svc-nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.svc-body { overflow-y: auto; padding: clamp(24px, 4vw, 44px) clamp(20px, 4.4vw, 48px) 20px; }
+.svc-head { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; padding-right: 44px; }
+.svc-ico { flex: none; width: 58px; height: 58px; display: grid; place-items: center; border-radius: 18px; background: radial-gradient(circle at 50% 30%, rgba(226, 201, 136, .22), rgba(207, 169, 87, .05)); box-shadow: inset 0 0 0 1px rgba(226, 201, 136, .35), 0 0 26px rgba(255, 208, 137, .16); }
+.svc-ico svg { width: 30px; height: 30px; fill: none; stroke: var(--energy); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.svc-k { display: block; font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-hi); margin-bottom: 2px; }
+.svc h2 { font-size: clamp(1.9rem, 3.6vw, 2.7rem); line-height: 1.02; margin: 0; }
+.svc-lead { font-size: 1.06rem; max-width: 60ch; margin-bottom: 22px; }
+.svc-cols { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+.svc-card { position: relative; padding: 16px 18px; border-radius: 16px; background: rgba(239, 233, 207, .035); box-shadow: inset 0 0 0 1px rgba(239, 233, 207, .1); }
+.svc-card h3 { font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+.svc-card ul { list-style: none; display: grid; gap: 8px; }
+.svc-card li { position: relative; padding-left: 20px; font-size: .95rem; line-height: 1.35; }
+.svc-card li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 7px; height: 7px; border-radius: 50%; background: var(--energy); box-shadow: 0 0 8px var(--energy); }
+.svc-card p { font-size: .95rem; line-height: 1.4; color: var(--text); }
+.svc-tier { margin-top: 18px; font-size: .92rem; color: var(--muted); }
+.svc-tier b { color: var(--text); font-weight: 600; }
+.svc-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px clamp(16px, 3vw, 28px) 18px; border-top: 1px solid rgba(239, 233, 207, .1); }
+.svc-nav button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border-radius: 999px; font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; border: 1px solid rgba(239, 233, 207, .18); background: rgba(6, 10, 7, .45); color: var(--text); transition: border-color .2s, background .2s; max-width: 40%; }
+.svc-nav button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-nav button:hover { border-color: var(--accent-hi); }
+.svc-nav #svc-next { background: #efe9cf; color: #12140c; border-color: #efe9cf; }
+.svc-dots { display: flex; gap: 6px; }
+.svc-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(239, 233, 207, .22); transition: background .3s, scale .3s; }
+.svc-dots i.on { background: var(--energy); scale: 1.35; box-shadow: 0 0 8px var(--energy); }
+.svc-body > * { transition: none; }
+@media (max-width: 640px) {
+    .svc-cols { grid-template-columns: 1fr; }
+    .svc-ico { width: 46px; height: 46px; border-radius: 14px; } .svc-ico svg { width: 24px; height: 24px; }
+    .svc-nav button span { display: none; }
+    .svc-nav button { padding: 8px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .svc-in::before, .svc-roots path.hot, .svc-roots circle { animation: none; }
+    .svc[open]::backdrop, .svc.closing::backdrop { animation: none; }
+}
 </style>
 </head>
 <body>
@@ -807,6 +864,27 @@ h2 { font-size: clamp(2.2rem, 3.6vw, 3.5rem); }
     <a class="stop" href="#faq">Questions</a>
     <a class="stop" href="#start">Start</a>
 </nav>
+
+<dialog class="svc" id="svc" aria-labelledby="svc-t">
+    <svg class="svc-roots" id="svc-roots" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div class="svc-in">
+        <button class="svc-x" id="svc-x" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <div class="svc-body" id="svc-body">
+            <div class="svc-head"><div class="svc-ico" id="svc-ico"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></div><div><small class="svc-k" id="svc-k"></small><h2 id="svc-t"></h2></div></div>
+            <p class="svc-lead" id="svc-lead"></p>
+            <div class="svc-cols">
+                <div class="svc-card"><h3>What you get</h3><ul id="svc-get"></ul></div>
+                <div class="svc-card"><h3>In a real job</h3><p id="svc-job"></p></div>
+            </div>
+            <p class="svc-tier" id="svc-tier"></p>
+        </div>
+        <div class="svc-nav">
+            <button id="svc-prev" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button>
+            <div class="svc-dots" id="svc-dots" aria-hidden="true"></div>
+            <button id="svc-next" type="button"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
+    </div>
+</dialog>
 
 <script>/* Real visits only, so local testing never reaches the live analytics property. */
 if (location.hostname === 'lostpinescreative.com') { var ga = document.createElement('script'); ga.src = '/analytics.js'; document.head.appendChild(ga); }</script>
@@ -1145,8 +1223,136 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
             halt(); play.textContent = 'Play';
             clear();
             say(n.dataset.t, n.dataset.d, n);
-            surge(n);
+            var me = run;
+            surge(n).then(function (ok) { if (ok && me === run) openSvc(nodes.indexOf(n)); });
         });
+    });
+
+    /* Service modal. Copy sticks to what the packages and FAQ already promise. */
+    var SVC = [
+        { name: 'Website and Google profile', lead: "Most people find a local business on Google, then check the website before they call. This gets both right and keeps them current.",
+          get: ['A fast website for your trade, with your services, area and phone up front', 'Your Google Business Profile set up and kept accurate', 'A review link you can text to happy customers'], tier: '<b>Starter</b>, from $750 setup' },
+        { name: 'AI receptionist', lead: "When you can't pick up, the call still gets handled. Missed calls get a text back, and the AI receptionist answers in your business's name, takes the details and hands the lead to you.",
+          get: ['Missed-call text-back, so nobody hits a dead voicemail', 'An AI receptionist set up to sound like your business', "Every call's details sent to you, ready to book", 'Optional. Skip the AI and the rest still works'], tier: '<b>Growth</b>, from $3,500 setup' },
+        { name: 'Booking and CRM', lead: "Customers book a time that's really open, and their details land in one place. No copying names between your phone, calendar and notes.",
+          get: ['Online booking tied to your real calendar', 'Customer records that fill in from calls, forms and bookings', 'Text reminders before appointments'], tier: '<b>Growth</b>, from $3,500 setup. Full CRM or field-service setup comes with <b>Full build</b>' },
+        { name: 'Quotes and invoices', lead: "The AI drafts the quote from the job details. You check it, change what you want and send it. When the work is done, the invoice goes out on the spot.",
+          get: ['Quotes drafted for you to review, sent only when you say so', 'Invoices sent from your phone at the job', 'A payment link on every invoice'], tier: '<b>Foundation</b>, from $1,500 setup' },
+        { name: 'Payments', lead: "Take cards, bank transfers, deposits and tap-to-pay, so money comes in within days instead of weeks.",
+          get: ['Card and ACH payments into your own account', 'Deposits collected before the work starts', 'Tap-to-pay on your phone in the field', 'Processing fees billed at cost, never marked up'], tier: '<b>Foundation</b>, from $1,500 setup' },
+        { name: 'Accounting sync', lead: "Every payment lands in your books by itself, matched to the job. Nobody types it in twice, and the books stay current without a weekly catch-up.",
+          get: ['Payments and invoices synced to your accounting software', 'Each entry tied to its customer and job', 'Your bookkeeper sees the same numbers you do'], tier: '<b>Growth</b>, from $3,500 setup' },
+        { name: 'Reviews', lead: "After each job, the customer gets a short, friendly request to leave a review. More reviews help the next customer find you and trust you.",
+          get: ['Review requests sent automatically when a job wraps up', 'A direct link to your Google review page', 'Timing and wording set to fit your business'], tier: 'A review link comes with <b>Starter</b>. Automatic requests start at <b>Foundation</b>' },
+        { name: 'Automations', lead: "The part that ties it together. Follow-ups, reminders and paperwork run on their own, so you have one system instead of ten tabs.",
+          get: ["Follow-ups on quotes that haven't been answered", 'Reminders before appointments', 'Connections between the tools you already use'], tier: '<b>Growth</b>, from $3,500 setup. Custom integrations come with <b>Full build</b>' }
+    ];
+    var dlg = document.getElementById('svc'), sin = dlg.querySelector('.svc-in'), sbody = document.getElementById('svc-body');
+    var roots = document.getElementById('svc-roots'), dots = document.getElementById('svc-dots');
+    var sPrev = document.getElementById('svc-prev'), sNext = document.getElementById('svc-next');
+    var cur = 0, busy = false;
+    SVC.forEach(function () { dots.appendChild(document.createElement('i')); });
+
+    /* Roots reach out of the panel's edges into the forest, a little different each time */
+    function grow() {
+        var g = '', R = Math.random;
+        function run(x, y, dx, dy) {
+            var x2 = x + dx, y2 = y + dy, cx = x + dx * .55, cy = y + dy * .1;
+            var d = 'M' + x + ' ' + y + 'Q' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ' ' + y2.toFixed(1);
+            var fx = x2 + dx * (.3 + R() * .4), fy = y2 + (R() - .5) * 14;
+            g += '<path d="' + d + '"/><path d="M' + x2.toFixed(1) + ' ' + y2.toFixed(1) + 'Q' + ((x2 + fx) / 2).toFixed(1) + ' ' + (y2 + (fy - y2) * .1).toFixed(1) + ' ' + fx.toFixed(1) + ' ' + fy.toFixed(1) + '"/>';
+            if (R() < .45) g += '<path class="hot" d="' + d + '"/>';
+            g += '<circle cx="' + fx.toFixed(1) + '" cy="' + fy.toFixed(1) + '" r=".55"/>';
+        }
+        [18, 40, 63, 86].forEach(function (y) { run(0, y + (R() - .5) * 8, -(5 + R() * 9), (R() - .5) * 18); });
+        [14, 37, 60, 82].forEach(function (y) { run(100, y + (R() - .5) * 8, 5 + R() * 9, (R() - .5) * 18); });
+        roots.innerHTML = g;
+        if (calm) return;
+        [].forEach.call(roots.querySelectorAll('path:not(.hot)'), function (p, i) {
+            var L = p.getTotalLength();
+            p.animate([{ strokeDasharray: L + ' ' + L, strokeDashoffset: L }, { strokeDasharray: L + ' ' + L, strokeDashoffset: 0 }], { duration: 700 + (i % 2) * 400, delay: 280 + (i >> 1) * 45 + (i % 2) * 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+        });
+        [].forEach.call(roots.querySelectorAll('circle, .hot'), function (c) { c.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1300, fill: 'backwards' }); });
+    }
+    function fillSvc(i) {
+        var d = SVC[i], n = nodes[i];
+        document.getElementById('svc-k').textContent = 'Service ' + (i + 1) + ' of ' + SVC.length;
+        document.getElementById('svc-t').textContent = d.name;
+        document.querySelector('#svc-ico svg').innerHTML = n.querySelector('.ico').innerHTML;
+        document.getElementById('svc-lead').textContent = d.lead;
+        var ul = document.getElementById('svc-get'); ul.innerHTML = '';
+        d.get.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+        document.getElementById('svc-job').textContent = n.dataset.j || 'You checked one quote and did the work. The automations carried everything else.';
+        document.getElementById('svc-tier').innerHTML = 'Starts in ' + d.tier + '.';
+        sPrev.querySelector('span').textContent = SVC[(i + SVC.length - 1) % SVC.length].name;
+        sNext.querySelector('span').textContent = SVC[(i + 1) % SVC.length].name;
+        sPrev.setAttribute('aria-label', 'Previous: ' + SVC[(i + SVC.length - 1) % SVC.length].name);
+        sNext.setAttribute('aria-label', 'Next: ' + SVC[(i + 1) % SVC.length].name);
+        [].forEach.call(dots.children, function (dot, k) { dot.classList.toggle('on', k === i); });
+        /* The board behind lights the same tile */
+        clear(); n.classList.add('lit'); paint(); say(n.dataset.t, n.dataset.d, n);
+        cur = i;
+    }
+    function fromChip() {
+        var c = chip.getBoundingClientRect(), r = sin.getBoundingClientRect();
+        return { x: c.left + c.width / 2 - (r.left + r.width / 2), y: c.top + c.height / 2 - (r.top + r.height / 2), s: Math.max(c.width / r.width, .08) };
+    }
+    function openSvc(i) {
+        fillSvc(i);
+        dlg.classList.remove('closing');
+        dlg.showModal();
+        roots.getAnimations().forEach(function (x) { x.cancel(); });
+        grow();
+        if (calm) return;
+        var f = fromChip(), soft = 'cubic-bezier(0.16, 1, 0.3, 1)';
+        sin.animate([
+            { transform: 'translate(' + f.x + 'px, ' + f.y + 'px) scale(' + f.s + ')', opacity: 0, filter: 'blur(8px) brightness(1.8)', borderRadius: '40%' },
+            { opacity: 1, offset: .35 },
+            { transform: 'none', opacity: 1, filter: 'blur(0) brightness(1)', borderRadius: '26px' }
+        ], { duration: 640, easing: soft });
+        [].forEach.call(sbody.children, function (c, k) {
+            c.animate([{ opacity: 0, translate: '0 14px', filter: 'blur(4px)' }, { opacity: 1, translate: '0 0', filter: 'blur(0)' }], { duration: 520, delay: 260 + k * 70, easing: soft, fill: 'backwards' });
+        });
+    }
+    async function closeSvc() {
+        if (busy || !dlg.open) return;
+        busy = true;
+        if (!calm) {
+            dlg.classList.add('closing');
+            roots.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
+            var f = fromChip();
+            await sin.animate([
+                { transform: 'none', opacity: 1, filter: 'blur(0)' },
+                { transform: 'translate(' + f.x + 'px, ' + f.y + 'px) scale(' + f.s + ')', opacity: 0, filter: 'blur(6px) brightness(1.6)', borderRadius: '40%' }
+            ], { duration: 380, easing: 'cubic-bezier(0.7, 0, 0.84, 0)' }).finished;
+            dlg.classList.remove('closing');
+            kick();
+        }
+        dlg.close();
+        busy = false;
+        nodes[cur].focus({ preventScroll: true });
+    }
+    async function step(dir) {
+        if (busy) return;
+        var to = (cur + dir + SVC.length) % SVC.length;
+        if (calm) { fillSvc(to); return; }
+        busy = true;
+        await sbody.animate([{ opacity: 1, translate: '0 0', filter: 'blur(0)' }, { opacity: 0, translate: (-dir * 28) + 'px 0', filter: 'blur(5px)' }], { duration: 200, easing: 'ease-in' }).finished;
+        fillSvc(to);
+        grow();
+        sbody.scrollTop = 0;
+        sbody.animate([{ opacity: 0, translate: (dir * 28) + 'px 0', filter: 'blur(5px)' }, { opacity: 1, translate: '0 0', filter: 'blur(0)' }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+        document.getElementById('svc-ico').animate([{ scale: .6, rotate: (dir * -20) + 'deg' }, { scale: 1, rotate: '0deg' }], { duration: 520, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
+        busy = false;
+    }
+    document.getElementById('svc-x').addEventListener('click', closeSvc);
+    sPrev.addEventListener('click', function () { step(-1); });
+    sNext.addEventListener('click', function () { step(1); });
+    dlg.addEventListener('cancel', function (e) { e.preventDefault(); closeSvc(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) closeSvc(); });
+    dlg.addEventListener('keydown', function (e) {
+        /* Keep the arrows from also sliding the page windows behind */
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); step(e.key === 'ArrowRight' ? 1 : -1); }
     });
     build();
     new ResizeObserver(build).observe(board);
