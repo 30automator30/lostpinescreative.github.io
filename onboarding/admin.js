@@ -139,7 +139,7 @@ function detailHtml(it, assets, events) {
       <h3>Package & billing</h3>
       <dl>
         <dt>Build</dt><dd>${esc(pkgLabel(it.package))}</dd>
-        <dt>Care plan</dt><dd>${esc(careLabel(it.care_plan))} · ${esc(it.billing_cycle || "monthly")}</dd>
+        <dt>Care plan interest</dt><dd>${esc(careLabel(it.care_plan))} · ${esc(it.billing_cycle || "monthly")}</dd>
       </dl>
       <h3>Contract</h3>
       <dl>
@@ -160,7 +160,7 @@ function detailHtml(it, assets, events) {
 
     <div class="card" style="margin-top:16px">
       <h3 style="font-family:'Rajdhani';margin-bottom:6px">Studio actions</h3>
-      <p class="hint">Set the real deposit (overrides the package default at checkout), then set status to <b>accepted</b> to unlock the client's sign &amp; pay — their screen updates live. Use <b>declined</b> to close it.</p>
+      <p class="hint">Set the real deposit (overrides the package default at checkout), then set status to <b>accepted</b> to unlock the client's sign &amp; pay — their screen updates live. Use <b>declined</b> to close it. Checkout charges the deposit only. Start paid care in Stripe, on this client's customer, after their written yes.</p>
       <div class="admin-actions">
         <div class="field"><label>Deposit ($)</label><input type="number" id="a-deposit" min="0" step="0.01" value="${it.deposit_amount != null ? esc(it.deposit_amount) : ""}" placeholder="package default" style="width:150px"></div>
         <div class="field"><label>Status</label><select id="a-status" style="width:170px">

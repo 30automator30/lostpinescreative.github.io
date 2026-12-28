@@ -114,8 +114,9 @@ const COMMON_INTEGRATIONS = [
   ["analytics", "Analytics", "See how many people visit (privacy-first).", true],
 ];
 
-/* Packages + care plans (section 4). Prices are indicative; the deposit &
- * recurring amount are confirmed server-side at checkout. */
+/* Packages + care plans (section 4). Prices are indicative; the deposit is
+ * confirmed server-side at checkout. The care plan is an interest only and is never
+ * charged at checkout. */
 export const PACKAGES = [
   ["starter", "Starter", "One-page site + a claimed & optimized Google Business Profile + a review link. Get online, findable & legit. Delivery 3–5 business days.", "from $750"],
   ["foundation", "Foundation", "Everything in Starter, plus online payments, branded invoicing & automatic review requests. Get paid and put reviews on autopilot. Delivery 1–2 weeks.", "from $1,500"],
@@ -125,7 +126,7 @@ export const PACKAGES = [
 ];
 
 export const CARE_PLANS = [
-  ["none", "No care plan", "One-time build — you host & maintain it yourself. (Every build normally lands on a plan so it stays fast, current & monitored.)", 0],
+  ["none", "Decide later", "You still get the first 30 days of Essential Care free. After that, you can pick a plan or run it yourself.", 0],
   ["essential", "Essential — maintainer", "Hosting, updates, backups, monitoring & minor monthly changes, plus a plain-English monthly report.", 99],
   ["growth", "Growth — active operator", "Everything in Essential, plus AI receptionist & lead-flow tending, review-automation management, quarterly automation work & priority support.", 300],
   ["partner", "Partner — digital-ops partner", "Fractional digital-ops partner for higher-volume operations: ongoing integration & automation work, first-call priority & a defined SLA.", null],

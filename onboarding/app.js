@@ -30,7 +30,7 @@ function estimateLine() {
     const extra = a[1] > 0 ? ` Your selected features add about <b>${money0(a[0])}–${money0(a[1])}</b>.` : "";
     return `Pick a package for a full estimate.${extra}`;
   }
-  const care = e.care ? ` &nbsp;·&nbsp; care plan <b>${money0(e.careAnnual || e.care)}${e.careAnnual ? "/yr" : "/mo"}</b>` : "";
+  const care = e.care ? ` &nbsp;·&nbsp; optional care after 30 free days <b>${money0(e.careAnnual || e.care)}${e.careAnnual ? "/yr" : "/mo"}</b>` : "";
   return `Estimated build: <b>${money0(e.total[0])}–${money0(e.total[1])}</b>${care}`;
 }
 
@@ -47,10 +47,10 @@ const STEPS = [
   { key: "business", title: "About your business", sub: "The basics so we know who we're building for.", render: renderBusiness },
   { key: "look", title: "Your look", sub: "Upload what you have and tell us the vibe. Not sure on something? Tap “let the designer decide.”", render: renderLook },
   { key: "spec", title: "Your page — the spec", sub: "Pick the sections and features you want. This becomes your build specification.", render: renderSpec },
-  { key: "package", title: "Package & billing", sub: "Choose your build and (optionally) an ongoing care plan.", render: renderPackage },
+  { key: "package", title: "Package & billing", sub: "Choose your build, and tell us which care plan interests you.", render: renderPackage },
   { key: "review", title: "Review your brief", sub: "Here's everything, as a spec document. Print or save a copy if you like.", render: renderReview },
   { key: "agreement", title: "Agreement", sub: "A plain-language services agreement built from your choices.", render: renderAgreement },
-  { key: "payment", title: "Deposit & care plan", sub: "Secure your spot. Card handled by Stripe — we never see the number.", render: renderPayment },
+  { key: "payment", title: "Deposit", sub: "Secure your spot. Card handled by Stripe — we never see the number.", render: renderPayment },
 ];
 
 /* ---------- boot ---------- */
@@ -600,8 +600,8 @@ function renderPackage(root) {
       </div>
     </div>
     <div class="card">
-      <div class="opt-group"><div class="lbl">Ongoing care plan</div>
-        <div class="help">Optional. Hosting, updates, backups & monitoring so it stays fast and current. Cancel anytime.</div>
+      <div class="opt-group"><div class="lbl">Care plan you're interested in</div>
+        <div class="help">Your first 30 days of Essential Care are free: hosting, updates, backups and monitoring. Picking a plan here isn't a purchase. Nothing is billed for care unless you say yes in writing later.</div>
         <div class="chips">${CARE_PLANS.map(([v, lab, sub, amt]) =>
           `<div class="chip ${intake.care_plan === v ? "sel" : ""}" data-care="${v}"><b>${esc(lab)}</b>${amt ? ` · $${amt}/mo` : (v === "partner" ? " · custom" : "")}<small>${esc(sub)}</small></div>`).join("")}</div>
       </div>
@@ -710,28 +710,29 @@ function buildDocHtml() {
     <h3>5 · Package & billing</h3>
     <dl>
       <dt>Build</dt><dd>${esc(pkg)}</dd>
-      <dt>Care plan</dt><dd>${esc(care)}${["essential", "growth"].includes(intake.care_plan) ? ` · ${esc(intake.billing_cycle || "monthly")}` : ""}</dd>
-      <dt>Estimate</dt><dd>${(() => { const e = estimate(intake); return e.total ? money0(e.total[0]) + "–" + money0(e.total[1]) + (e.care ? " + " + money0(e.careAnnual || e.care) + (e.careAnnual ? "/yr" : "/mo") + " care" : "") + " (indicative — final quote confirmed by the studio)" : "custom — scoped on a call"; })()}</dd>
+      <dt>Care plan interest</dt><dd>${esc(care)}${["essential", "growth"].includes(intake.care_plan) ? ` · ${esc(intake.billing_cycle || "monthly")}` : ""}</dd>
+      <dt>Estimate</dt><dd>${(() => { const e = estimate(intake); return e.total ? money0(e.total[0]) + "–" + money0(e.total[1]) + (e.care ? " + " + money0(e.careAnnual || e.care) + (e.careAnnual ? "/yr" : "/mo") + " optional care after 30 free days" : "") + " (indicative — final quote confirmed by the studio)" : "custom — scoped on a call"; })()}</dd>
     </dl>`;
 }
 
 /* ============================================================
  * STEP 6 — agreement (e-sign)
  * ============================================================ */
+// Kept beside the text (not in config.js) so a half-cached page can't send a new
+// version number with old terms. Must match onb-sign/index.ts; bump both together.
+const AGREEMENT_VERSION = "msa-v2";
 function buildAgreementText() {
   const pkg = (PACKAGES.find((p) => p[0] === intake.package) || [])[1] || "the agreed build";
   const careRow = CARE_PLANS.find((p) => p[0] === intake.care_plan);
   const care = careRow ? careRow[1] : "None";
   const careAmt = careRow && typeof careRow[3] === "number" && careRow[3] > 0 ? careRow[3] : null;
-  const cycle = intake.billing_cycle === "annual" ? "annually" : "monthly";
+  const annual = intake.billing_cycle === "annual";
   const careLine = intake.care_plan && intake.care_plan !== "none"
-    ? (careAmt
-        ? `${care} at $${cycle === "annually" ? careAmt * 10 : careAmt}/${cycle === "annually" ? "yr" : "mo"}, billed ${cycle}`
-        : `${care} (billed on an agreed custom retainer)`)
+    ? `${care} (${careAmt ? `$${annual ? careAmt * 10 : careAmt}/${annual ? "yr" : "mo"}` : "custom price"})`
     : "None selected";
   const today = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   return `SERVICES AGREEMENT — ${P.name} (a studio of Lost Pines Creative LLC)
-Version ${CFG.AGREEMENT_VERSION} · Prepared ${today}
+Version ${AGREEMENT_VERSION} · Prepared ${today}
 
 CLIENT: ${intake.business_name || intake.contact_name || user.email}
 CONTACT: ${intake.contact_name || ""} — ${intake.contact_email || user.email}
@@ -760,17 +761,23 @@ the Client's onboarding brief (the "Spec"), which is incorporated by reference.
 4. OWNERSHIP — YOU OWN EVERYTHING, ALWAYS. Every account created for the project is
    created in the Client's name; the Client owns those accounts and all of their
    data at all times. On full payment for the build, the Client also owns the
-   delivered work product. During any active Care plan the Studio holds admin/
-   manager access to operate and maintain the systems; on offboarding the Studio
-   transfers full ownership, removes its own access, and delivers final exports and
-   the "Your System" runbook. No hostage data, no lock-in. The Studio may display
+   delivered work product. During the free care period and any paid Care plan the
+   Studio holds admin/manager access to operate and maintain the systems; on
+   offboarding the Studio transfers full ownership, removes its own access, and
+   delivers final exports and the "Your System" runbook. No hostage data, no lock-in. The Studio may display
    non-confidential work in its portfolio unless the Client opts out in writing.
 
-5. CARE PLAN (ongoing). Selected plan: ${careLine}. Care plans are recurring and
-   continue until cancelled. Either party may cancel with notice, effective at the
-   end of the current paid period; the current period is non-refundable. Third-
-   party usage under the plan is billed at cost per §3. Plan scope is per the
-   published Care tiers; work beyond the tier is quoted as a mini-project.
+5. CARE PLAN (optional). The first 30 days of Essential Care after handover are
+   included at no charge. Growth and Partner care are not part of the free period.
+   Plan the Client is interested in afterward: ${careLine}. This is not an order,
+   and signing this agreement does not start paid care. Paid care starts only if
+   the Client agrees in writing to a plan, its price, and a start date. Without
+   that agreement, care ends after the free period, nothing is billed for care,
+   and the Studio completes the handover described in §4. Once started, a paid
+   plan renews until cancelled. Either party may cancel with notice, effective at
+   the end of the current paid period; the current period is non-refundable.
+   Third-party usage is billed at cost per §3. Plan scope is per the published
+   Care tiers; work beyond the tier is quoted as a mini-project.
 
 6. REVISIONS, CLIENT RESPONSIBILITIES & TIMELINE. Reasonable revisions within the
    agreed Spec are included. The Client agrees to provide content, approvals, and
@@ -842,7 +849,7 @@ async function signAgreement(text, name, btn) {
       headers: { "Content-Type": "application/json", apikey: CFG.SUPABASE_ANON_KEY,
         Authorization: "Bearer " + sess.session.access_token },
       body: JSON.stringify({ intake_id: intake.id, signed_name: name,
-        agreement_version: CFG.AGREEMENT_VERSION }),
+        agreement_version: AGREEMENT_VERSION }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "Couldn't record your signature.");
@@ -871,8 +878,6 @@ function renderPayment(root) {
     root.innerHTML = `<div class="banner warn">Please sign the agreement first.</div>`;
     return;
   }
-  const careAmt = { essential: 99, growth: 300 }[intake.care_plan];
-  const annual = intake.billing_cycle === "annual";
   const depositLabel = intake.deposit_amount != null && Number(intake.deposit_amount) > 0
     ? "$" + Number(intake.deposit_amount).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })
     : "confirmed at checkout";
@@ -880,9 +885,9 @@ function renderPayment(root) {
     <div class="card">
       <h3 style="font-family:'Rajdhani';margin-bottom:12px">Order summary</h3>
       <div class="pay-line"><span>Project deposit <small class="muted">(applied to your total)</small></span><span class="amt" id="dep-amt">${depositLabel}</span></div>
-      ${careAmt ? `<div class="pay-line"><span>${esc((CARE_PLANS.find((c) => c[0] === intake.care_plan) || [])[1])} care · ${annual ? "annual" : "monthly"}</span><span class="amt">$${annual ? careAmt * 10 : careAmt}${annual ? "/yr" : "/mo"}</span></div>` : ""}
-      <div class="pay-line total"><span>Due today</span><span class="amt">deposit${careAmt ? " + first period" : ""}</span></div>
-      <p class="muted" style="margin-top:14px">You'll enter your card securely on Stripe's checkout, then land back here. The exact deposit amount is set by ${esc(P.name)} on your quote.</p>
+      <div class="pay-line"><span>Essential Care <small class="muted">(first 30 days after handover)</small></span><span class="amt">Free</span></div>
+      <div class="pay-line total"><span>Due today</span><span class="amt">deposit only</span></div>
+      <p class="muted" style="margin-top:14px">You'll enter your card securely on Stripe's checkout, then land back here. The exact deposit amount is set by ${esc(P.name)} on your quote. Paid care is optional and starts only if you agree to it in writing later.</p>
       <div class="error-text" id="pay-err"></div>
       <div style="text-align:right;margin-top:12px">
         <button class="btn btn-primary" id="pay-btn">Continue to secure checkout →</button>
