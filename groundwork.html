@@ -1056,9 +1056,12 @@ if (location.hostname === 'lostpinescreative.com') { var ga = document.createEle
         return d;
     });
 
+    /* Layout position inside the board, not the on-screen one: offsets ignore transforms, so a
+       resize while the tiles fly in (or while the chip bounces) still routes to where they land. */
     function box(el) {
-        var r = el.getBoundingClientRect(), o = board.getBoundingClientRect();
-        return { l: r.left - o.left, t: r.top - o.top, r: r.right - o.left, b: r.bottom - o.top, w: r.width, h: r.height, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 };
+        var l = 0, t = 0, w = el.offsetWidth, h = el.offsetHeight;
+        for (var e = el; e && e !== board; e = e.offsetParent) { l += e.offsetLeft; t += e.offsetTop; }
+        return { l: l, t: t, r: l + w, b: t + h, w: w, h: h, x: l + w / 2, y: t + h / 2 };
     }
     function ln(pts) {
         var f = function (q) { return q[0].toFixed(1) + ' ' + q[1].toFixed(1); }, d = 'M' + f(pts[0]);
