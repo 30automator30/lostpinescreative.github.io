@@ -205,6 +205,10 @@ export function quote(intake, product) {
 /* When the package changes: switch on what the new one includes, and switch off
  * what only the old one included, so dropping a tier doesn't leave its features
  * quietly priced as add-ons. */
+// What picking a package ticks for the client. Full Build prices every add-on
+// as included but only ticks Growth's set; the client chooses the rest.
+const ticks = (pkg, key) => (pkg === "full_build" ? GROWTH_IN.includes(key) : isIncluded(pkg, key));
+
 export function applyPackage(intake, product, next) {
   const prev = intake.package;
   const m = specModel(product);
@@ -213,9 +217,9 @@ export function applyPackage(intake, product, next) {
     for (const item of list) {
       if (!ADDON[col]?.[item.key]) continue; // base sections: every site has them
       const c = spec[col][item.key] || (spec[col][item.key] = { include: false, dev_decides: false, notes: "" });
-      if (isIncluded(next, item.key)) { c.include = true; c.dev_decides = false; }
+      if (ticks(next, item.key)) { c.include = true; c.dev_decides = false; }
       // "Not sure yet" keeps what the client already picked.
-      else if (next !== "custom" && prev && isIncluded(prev, item.key)) c.include = false;
+      else if (next !== "custom" && prev && ticks(prev, item.key)) c.include = false;
     }
   }
   intake.package = next;
