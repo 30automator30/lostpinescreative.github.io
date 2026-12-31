@@ -62,6 +62,7 @@ img { max-width: 100%; display: block; }
 .p-top .spacer { flex: 1; }
 .p-top .who { color: var(--text-muted); font-size: .85rem; }
 @media (max-width: 620px) { .p-top .who { display: none; } }
+@media (max-width: 480px) { .p-brand small { display: none; } .p-top .btn { white-space: nowrap; } }
 
 .wrap { max-width: 780px; margin: 0 auto; padding: 26px 22px 100px; }
 .view { display: none; }
@@ -131,6 +132,7 @@ html[data-product="groundwork"] .chip.sel { background: rgba(74,158,126,.14); }
 .spec-item .top .txt b { font-size: .96rem; }
 .spec-item .top .txt p { color: var(--text-dim); font-size: .8rem; margin-top: 2px; }
 .spec-item .toggles { display: flex; gap: 6px; flex-shrink: 0; }
+@media (max-width: 560px) { .spec-item .top { flex-wrap: wrap; } .spec-item .top .txt { flex-basis: 100%; } }
 .tgl {
   border: 1px solid var(--border); background: var(--bg-dark); color: var(--text-dim);
   border-radius: 8px; padding: 6px 10px; font-size: .74rem; cursor: pointer; white-space: nowrap; transition: all .15s;
@@ -247,7 +249,7 @@ html[data-product="groundwork"] .tgl.on { background: rgba(74,158,126,.14); }
 .tally { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; background: var(--bg-card); border: 1px solid var(--accent); border-radius: 14px; padding: 18px; }
 .tally-bar { display: none; }
 @media (max-width: 900px) {
-  .plan { grid-template-columns: 1fr; }
+  .plan { grid-template-columns: minmax(0, 1fr); }
   .tally { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40; border-radius: 14px 14px 0 0; border-width: 1px 0 0; padding: 0; box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
   .tally-bar { display: flex; width: 100%; align-items: center; gap: 10px; padding: 14px 18px; font: inherit; color: var(--text); background: none; border: 0; cursor: pointer; min-height: 56px; }
   .tally-bar b { color: var(--accent2); }

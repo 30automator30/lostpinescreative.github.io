@@ -8,7 +8,7 @@
  * A draft autosaves the whole way (onb_save_draft RPC).
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { specModel, blankSpec, PACKAGES, CARE_PLANS, DESIGN, ADDON, quote, isIncluded, applyPackage } from "./spec-template.js";
+import { specModel, blankSpec, PACKAGES, CARE_PLANS, DESIGN, ADDON, quote, isIncluded, coveredByBooking, applyPackage } from "./spec-template.js";
 
 const CFG = window.ONB_CONFIG;
 const P = CFG.PRODUCT;
@@ -549,6 +549,7 @@ function renderPlan(root) {
   const pkgName = (PACKAGES.find((p) => p[0] === pkg) || [])[1];
   const price = (col, key) => {
     if (isIncluded(pkg, key)) return `<span class="price inc">In ${esc(pkgName)}</span>`;
+    if (coveredByBooking(spec, key)) return `<span class="price inc">With online booking</span>`;
     const r = ADDON[col][key];
     if (!r) return `<span class="price inc">Every site</span>`;
     return r[1] ? `<span class="price">+${range(r)}</span>` : `<span class="price inc">No extra cost</span>`;

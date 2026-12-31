@@ -170,6 +170,13 @@ export const isIncluded = (pkg, key) => {
   return inc === "all" || (Array.isArray(inc) && inc.includes(key));
 };
 
+// Online booking is offered as a feature and as a page section. It's one job, so
+// when both are picked the section is covered by the feature.
+export const coveredByBooking = (spec, key) => {
+  const f = ((spec || {}).integrations || {}).online_booking || {};
+  return key === "booking" && !!(f.include || f.dev_decides);
+};
+
 /* Itemized, indicative quote from the current selections: the package base,
  * one line per chosen add-on, and the total. One source for the plan step,
  * the review, the printed brief and the admin view, so they always agree. */
@@ -185,7 +192,7 @@ export function quote(intake, product) {
       if (!c.include && !c.dev_decides) continue;
       const range = ADDON[col][item.key];
       if (!range) continue; // base sections: part of every site, not a line item
-      const included = isIncluded(intake.package, item.key);
+      const included = isIncluded(intake.package, item.key) || coveredByBooking(spec, item.key);
       lines.push({ key: item.key, col, label: item.label, range, included, dev: !!c.dev_decides });
     }
   }
@@ -210,9 +217,12 @@ export function quote(intake, product) {
 const ticks = (pkg, key) => (pkg === "full_build" ? GROWTH_IN.includes(key) : isIncluded(pkg, key));
 
 export function applyPackage(intake, product, next) {
-  const prev = intake.package;
   const m = specModel(product);
   const spec = intake.spec;
+  // "Not sure yet" keeps the last package's ticks, so remember which package set
+  // them. Otherwise the next pick can't clear them and they turn into add-ons.
+  if (intake.package !== "custom") spec.before_custom = intake.package || null;
+  const prev = intake.package === "custom" ? spec.before_custom : intake.package;
   for (const [col, list] of [["integrations", m.integrations], ["sections", m.sections]]) {
     for (const item of list) {
       if (!ADDON[col]?.[item.key]) continue; // base sections: every site has them
