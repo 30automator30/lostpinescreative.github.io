@@ -158,7 +158,7 @@ export const ADDON = {
 
 // What each package already covers, so a feature it includes is never charged
 // again. Keys are integration or section keys; anything not listed is an add-on.
-const STARTER_IN = ["contact_form", "maps", "social", "analytics"];
+const STARTER_IN = ["contact_form", "maps", "social", "analytics", "gallery", "testimonials"];
 const FOUNDATION_IN = [...STARTER_IN, "payments", "reviews"];
 const GROWTH_IN = [...FOUNDATION_IN, "online_booking", "ai_receptionist", "booking"];
 export const INCLUDES = {
