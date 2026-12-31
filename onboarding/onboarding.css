@@ -220,3 +220,40 @@ html[data-product="groundwork"] .tgl.on { background: rgba(74,158,126,.14); }
   body { background: #fff; color: #000; }
   .doc { border: none; }
 }
+
+/* ---- build your plan: priced items + itemized summary ---- */
+#view-wizard.wide { max-width: 1120px; }
+.plan { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
+.card-h { font-family: 'Rajdhani', sans-serif; font-size: 1.15rem; margin-bottom: 6px; }
+.card .hint { color: var(--text-dim); font-size: .84rem; margin-bottom: 14px; }
+.pkgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.pkg { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; font: inherit; color: var(--text-muted); background: var(--bg-card-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; cursor: pointer; }
+.pkg b { display: block; color: var(--text); font-size: 1rem; }
+.pkg .from { display: block; color: var(--accent2); font-weight: 600; margin: 2px 0 6px; }
+.pkg small { display: block; color: var(--text-dim); font-size: .76rem; line-height: 1.45; }
+.pkg:hover { border-color: var(--accent); }
+.pkg.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-card-2)); }
+.chip, .tgl { font: inherit; text-align: left; }
+.price { display: inline-block; margin-left: 6px; font-size: .78rem; font-weight: 600; color: var(--accent2); border: 1px solid var(--border); border-radius: 20px; padding: 0 8px; white-space: nowrap; }
+.price.inc { color: var(--ok); }
+.q-line { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: .88rem; }
+.q-line .amt { white-space: nowrap; color: var(--text); font-weight: 600; }
+.q-line.inc .amt { color: var(--ok); font-weight: 400; }
+.q-line.base { font-weight: 600; }
+.q-line.total { border-bottom: none; border-top: 2px solid var(--accent); margin-top: 4px; padding-top: 10px; font-weight: 700; font-size: 1rem; }
+.q-line.total .amt { color: var(--accent2); }
+.q-line.care { color: var(--text-muted); font-size: .82rem; }
+.q-line.care + .q-line.care, .q-line.total + .q-line.care { border-top: 0; }
+.tally { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; background: var(--bg-card); border: 1px solid var(--accent); border-radius: 14px; padding: 18px; }
+.tally-bar { display: none; }
+@media (max-width: 900px) {
+  .plan { grid-template-columns: 1fr; }
+  .tally { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40; border-radius: 14px 14px 0 0; border-width: 1px 0 0; padding: 0; box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
+  .tally-bar { display: flex; width: 100%; align-items: center; gap: 10px; padding: 14px 18px; font: inherit; color: var(--text); background: none; border: 0; cursor: pointer; min-height: 56px; }
+  .tally-bar b { color: var(--accent2); }
+  .tally-bar .chev { margin-left: auto; font-size: .8rem; color: var(--text-muted); }
+  .tally-body { display: none; max-height: 60vh; overflow-y: auto; padding: 0 18px 18px; }
+  .tally.open .tally-body { display: block; }
+  #view-wizard.wide { padding-bottom: 140px; }
+}
+@media print { .tally { display: none !important; } }

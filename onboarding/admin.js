@@ -6,7 +6,7 @@
  * Admin gate: dd_profiles.is_admin (same flag as the portals).
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { specModel, PACKAGES, CARE_PLANS, DESIGN } from "./spec-template.js";
+import { specModel, PACKAGES, CARE_PLANS, DESIGN, quote } from "./spec-template.js";
 
 const CFG = window.ONB_CONFIG;
 const sb = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
@@ -140,6 +140,14 @@ function detailHtml(it, assets, events) {
       <dl>
         <dt>Build</dt><dd>${esc(pkgLabel(it.package))}</dd>
         <dt>Care plan interest</dt><dd>${esc(careLabel(it.care_plan))} · ${esc(it.billing_cycle || "monthly")}</dd>
+        ${(() => {
+          // The same itemized estimate the client saw, as a starting point for the real quote.
+          const r = (x) => "$" + x[0].toLocaleString("en-US") + (x[0] === x[1] ? "" : "–" + x[1].toLocaleString("en-US"));
+          const q = quote(it, it.product);
+          return `<dt>Client's estimate</dt><dd>${q.pkg ? esc(q.pkg.label) + (q.pkg.range ? " " + r(q.pkg.range) : " (scoped on a call)") : "No package"}`
+            + q.lines.map((l) => `<br>${esc(l.label)}${l.dev ? " (dev decides)" : ""}: ${l.included ? "included" : l.range[1] ? "+" + r(l.range) : "no extra cost"}`).join("")
+            + `<br><b>Total ${q.total ? r(q.total) : "scoped on a call"}</b></dd>`;
+        })()}
       </dl>
       <h3>Contract</h3>
       <dl>
