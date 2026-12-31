@@ -229,7 +229,7 @@ export function applyPackage(intake, product, next) {
       const c = spec[col][item.key] || (spec[col][item.key] = { include: false, dev_decides: false, notes: "" });
       if (ticks(next, item.key)) { c.include = true; c.dev_decides = false; }
       // "Not sure yet" keeps what the client already picked.
-      else if (next !== "custom" && prev && ticks(prev, item.key)) c.include = false;
+      else if (next !== "custom" && prev && ticks(prev, item.key)) c.include = c.dev_decides = false;
     }
   }
   intake.package = next;
