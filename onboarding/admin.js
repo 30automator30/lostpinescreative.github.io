@@ -6,7 +6,7 @@
  * Admin gate: dd_profiles.is_admin (same flag as the portals).
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { specModel, PACKAGES, CARE_PLANS, DESIGN } from "./spec-template.js";
+import { specModel, PACKAGES, CARE_PLANS, DESIGN, quote } from "./spec-template.js";
 
 const CFG = window.ONB_CONFIG;
 const sb = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
@@ -139,7 +139,15 @@ function detailHtml(it, assets, events) {
       <h3>Package & billing</h3>
       <dl>
         <dt>Build</dt><dd>${esc(pkgLabel(it.package))}</dd>
-        <dt>Care plan</dt><dd>${esc(careLabel(it.care_plan))} · ${esc(it.billing_cycle || "monthly")}</dd>
+        <dt>Care plan interest</dt><dd>${esc(careLabel(it.care_plan))} · ${esc(it.billing_cycle || "monthly")}</dd>
+        ${(() => {
+          // The same itemized estimate the client saw, as a starting point for the real quote.
+          const r = (x) => "$" + x[0].toLocaleString("en-US") + (x[0] === x[1] ? "" : "–" + x[1].toLocaleString("en-US"));
+          const q = quote(it, it.product);
+          return `<dt>Client's estimate</dt><dd>${q.pkg ? esc(q.pkg.label) + (q.pkg.range ? " " + r(q.pkg.range) : " (scoped on a call)") : "No package"}`
+            + q.lines.map((l) => `<br>${esc(l.label)}${l.dev ? " (dev decides)" : ""}: ${l.included ? "included" : l.range[1] ? "+" + r(l.range) : "no extra cost"}`).join("")
+            + `<br><b>Total ${q.total ? r(q.total) : "scoped on a call"}</b></dd>`;
+        })()}
       </dl>
       <h3>Contract</h3>
       <dl>
@@ -160,7 +168,7 @@ function detailHtml(it, assets, events) {
 
     <div class="card" style="margin-top:16px">
       <h3 style="font-family:'Rajdhani';margin-bottom:6px">Studio actions</h3>
-      <p class="hint">Set the real deposit (overrides the package default at checkout), then set status to <b>accepted</b> to unlock the client's sign &amp; pay — their screen updates live. Use <b>declined</b> to close it.</p>
+      <p class="hint">Set the real deposit (overrides the package default at checkout), then set status to <b>accepted</b> to unlock the client's sign &amp; pay — their screen updates live. Use <b>declined</b> to close it. Checkout charges the deposit only. Start paid care in Stripe, on this client's customer, after their written yes.</p>
       <div class="admin-actions">
         <div class="field"><label>Deposit ($)</label><input type="number" id="a-deposit" min="0" step="0.01" value="${it.deposit_amount != null ? esc(it.deposit_amount) : ""}" placeholder="package default" style="width:150px"></div>
         <div class="field"><label>Status</label><select id="a-status" style="width:170px">

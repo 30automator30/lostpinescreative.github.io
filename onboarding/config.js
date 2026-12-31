@@ -60,6 +60,4 @@ window.ONB_CONFIG = {
   // Where Stripe / auth should return the client. Must be an allowed redirect
   // in Supabase Auth ▸ URL Configuration.
   RETURN_URL: `${location.origin}/onboarding/?product=${PRODUCT_KEY}`,
-  // Current agreement version — bump when the contract text changes materially.
-  AGREEMENT_VERSION: "msa-v1",
 };

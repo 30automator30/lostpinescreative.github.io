@@ -20,6 +20,31 @@ function view(id) {
 }
 const $ = (id) => document.getElementById(id);
 
+// Show/Hide button inside a password field. Hides again on submit so the
+// password isn't left on screen and browsers still offer to save it.
+function addReveal(input) {
+  if (!input) return;
+  const wrap = document.createElement("div");
+  wrap.style.position = "relative";
+  input.replaceWith(wrap);
+  const b = document.createElement("button");
+  b.type = "button";
+  b.style.cssText = "position:absolute;right:0;top:0;min-width:56px;padding:0 12px;border:0;background:none;color:inherit;font:inherit;font-size:.85rem;cursor:pointer";
+  wrap.append(input, b);
+  input.style.paddingRight = "64px";
+  const show = (on) => {
+    input.type = on ? "text" : "password";
+    b.textContent = on ? "Hide" : "Show";
+    b.setAttribute("aria-label", on ? "Hide password" : "Show password");
+  };
+  // match the input's own height: its bottom margin differs per page
+  const fit = () => { b.style.height = input.offsetHeight + "px"; };
+  new ResizeObserver(fit).observe(input);
+  b.addEventListener("click", () => show(input.type === "password"));
+  input.form.addEventListener("submit", () => show(false));
+  show(false);
+}
+
 export function initAuth(sb, redirect) {
   const back = redirect || (location.origin + location.pathname); // return to this page
   let mode = "signin";
@@ -89,5 +114,7 @@ export function initAuth(sb, redirect) {
     location.replace(location.pathname);
   });
 
+  addReveal($("password"));
+  addReveal($("setpw"));
   setMode("signin");
 }
