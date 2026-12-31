@@ -114,8 +114,9 @@ const COMMON_INTEGRATIONS = [
   ["analytics", "Analytics", "See how many people visit (privacy-first).", true],
 ];
 
-/* Packages + care plans (section 4). Prices are indicative; the deposit &
- * recurring amount are confirmed server-side at checkout. */
+/* Packages + care plans (section 4). Prices are indicative; the deposit is
+ * confirmed server-side at checkout. The care plan is an interest only and is never
+ * charged at checkout. */
 export const PACKAGES = [
   ["starter", "Starter", "One-page site + a claimed & optimized Google Business Profile + a review link. Get online, findable & legit. Delivery 3–5 business days.", "from $750"],
   ["foundation", "Foundation", "Everything in Starter, plus online payments, branded invoicing & automatic review requests. Get paid and put reviews on autopilot. Delivery 1–2 weeks.", "from $1,500"],
@@ -125,7 +126,7 @@ export const PACKAGES = [
 ];
 
 export const CARE_PLANS = [
-  ["none", "No care plan", "One-time build — you host & maintain it yourself. (Every build normally lands on a plan so it stays fast, current & monitored.)", 0],
+  ["none", "Decide later", "You still get the first 30 days of Essential Care free. After that, you can pick a plan or run it yourself.", 0],
   ["essential", "Essential — maintainer", "Hosting, updates, backups, monitoring & minor monthly changes, plus a plain-English monthly report.", 99],
   ["growth", "Growth — active operator", "Everything in Essential, plus AI receptionist & lead-flow tending, review-automation management, quarterly automation work & priority support.", 300],
   ["partner", "Partner — digital-ops partner", "Fractional digital-ops partner for higher-volume operations: ongoing integration & automation work, first-call priority & a defined SLA.", null],
@@ -155,29 +156,83 @@ export const ADDON = {
   },
 };
 
-/* Compute an indicative estimate from the current intake selections. */
-export function estimate(intake) {
+// What each package already covers, so a feature it includes is never charged
+// again. Keys are integration or section keys; anything not listed is an add-on.
+const STARTER_IN = ["contact_form", "maps", "social", "analytics", "gallery", "testimonials"];
+const FOUNDATION_IN = [...STARTER_IN, "payments", "reviews"];
+const GROWTH_IN = [...FOUNDATION_IN, "online_booking", "ai_receptionist", "booking"];
+export const INCLUDES = {
+  starter: STARTER_IN, foundation: FOUNDATION_IN, growth: GROWTH_IN,
+  full_build: "all", custom: [],
+};
+export const isIncluded = (pkg, key) => {
+  const inc = INCLUDES[pkg];
+  return inc === "all" || (Array.isArray(inc) && inc.includes(key));
+};
+
+// Online booking is offered as a feature and as a page section. It's one job, so
+// when both are picked the section is covered by the feature.
+export const coveredByBooking = (spec, key) => {
+  const f = ((spec || {}).integrations || {}).online_booking || {};
+  return key === "booking" && !!(f.include || f.dev_decides);
+};
+
+/* Itemized, indicative quote from the current selections: the package base,
+ * one line per chosen add-on, and the total. One source for the plan step,
+ * the review, the printed brief and the admin view, so they always agree. */
+export function quote(intake, product) {
+  const m = specModel(product);
   const spec = intake.spec || {};
+  const pkgRow = PACKAGES.find((p) => p[0] === intake.package);
+  const base = PACKAGE_BASE[intake.package] || null;
+  const lines = [];
+  for (const [col, list] of [["integrations", m.integrations], ["sections", m.sections]]) {
+    for (const item of list) {
+      const c = (spec[col] || {})[item.key] || {};
+      if (!c.include && !c.dev_decides) continue;
+      const range = ADDON[col][item.key];
+      if (!range) continue; // base sections: part of every site, not a line item
+      const included = isIncluded(intake.package, item.key) || coveredByBooking(spec, item.key);
+      lines.push({ key: item.key, col, label: item.label, range, included, dev: !!c.dev_decides });
+    }
+  }
   const add = [0, 0];
-  const bump = (rng) => { if (rng) { add[0] += rng[0]; add[1] += rng[1]; } };
-  for (const [k, r] of Object.entries(ADDON.integrations)) {
-    const c = (spec.integrations || {})[k] || {};
-    if (c.include || c.dev_decides) bump(r);
-  }
-  for (const [k, r] of Object.entries(ADDON.sections)) {
-    const c = (spec.sections || {})[k] || {};
-    if (c.include || c.dev_decides) bump(r);
-  }
-  const base = PACKAGE_BASE[intake.package] || null; // null = custom / not chosen
+  lines.forEach((l) => { if (!l.included) { add[0] += l.range[0]; add[1] += l.range[1]; } });
   const care = { essential: 99, growth: 300 }[intake.care_plan] || 0;
   const annual = intake.billing_cycle === "annual";
   return {
-    base,
-    addons: add,
+    pkg: pkgRow ? { key: pkgRow[0], label: pkgRow[1], range: base } : null,
+    lines, addons: add,
     total: base ? [base[0] + add[0], base[1] + add[1]] : null,
-    care, careAnnual: annual ? care * 10 : null,
-    custom: intake.package === "custom" || !intake.package,
+    care, careAnnual: annual && care ? care * 10 : null,
+    careLabel: (CARE_PLANS.find((c) => c[0] === intake.care_plan) || [])[1] || null,
   };
+}
+
+/* When the package changes: switch on what the new one includes, and switch off
+ * what only the old one included, so dropping a tier doesn't leave its features
+ * quietly priced as add-ons. */
+// What picking a package ticks for the client. Full Build prices every add-on
+// as included but only ticks Growth's set; the client chooses the rest.
+const ticks = (pkg, key) => (pkg === "full_build" ? GROWTH_IN.includes(key) : isIncluded(pkg, key));
+
+export function applyPackage(intake, product, next) {
+  const m = specModel(product);
+  const spec = intake.spec;
+  // "Not sure yet" keeps the last package's ticks, so remember which package set
+  // them. Otherwise the next pick can't clear them and they turn into add-ons.
+  if (intake.package !== "custom") spec.before_custom = intake.package || null;
+  const prev = intake.package === "custom" ? spec.before_custom : intake.package;
+  for (const [col, list] of [["integrations", m.integrations], ["sections", m.sections]]) {
+    for (const item of list) {
+      if (!ADDON[col]?.[item.key]) continue; // base sections: every site has them
+      const c = spec[col][item.key] || (spec[col][item.key] = { include: false, dev_decides: false, notes: "" });
+      if (ticks(next, item.key)) { c.include = true; c.dev_decides = false; }
+      // "Not sure yet" keeps what the client already picked.
+      else if (next !== "custom" && prev && ticks(prev, item.key)) c.include = c.dev_decides = false;
+    }
+  }
+  intake.package = next;
 }
 
 /* Assemble the per-product spec model the wizard consumes. */

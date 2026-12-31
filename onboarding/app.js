@@ -4,11 +4,11 @@
  * portal session (same Supabase project); if signed out, sends the client to
  * the relevant portal to sign in first.
  *
- * Flow: business → look → spec → package → review → agreement → payment.
+ * Flow: business → look → plan → review → agreement → payment.
  * A draft autosaves the whole way (onb_save_draft RPC).
  * ============================================================ */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { specModel, blankSpec, PACKAGES, CARE_PLANS, DESIGN, estimate } from "./spec-template.js";
+import { specModel, blankSpec, PACKAGES, CARE_PLANS, DESIGN, ADDON, quote, isIncluded, coveredByBooking, applyPackage } from "./spec-template.js";
 
 const CFG = window.ONB_CONFIG;
 const P = CFG.PRODUCT;
@@ -22,16 +22,22 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
 const cssColor = (c) => /^#[0-9a-fA-F]{3,8}$/.test(String(c == null ? "" : c).trim())
   ? String(c).trim() : "transparent";
 const money0 = (n) => "$" + Math.round(Number(n) || 0).toLocaleString("en-US");
-// Indicative estimate line (never a binding total — the studio confirms the quote).
-function estimateLine() {
-  const e = estimate(intake);
-  if (!e.total) {
-    const a = e.addons;
-    const extra = a[1] > 0 ? ` Your selected features add about <b>${money0(a[0])}–${money0(a[1])}</b>.` : "";
-    return `Pick a package for a full estimate.${extra}`;
-  }
-  const care = e.care ? ` &nbsp;·&nbsp; care plan <b>${money0(e.careAnnual || e.care)}${e.careAnnual ? "/yr" : "/mo"}</b>` : "";
-  return `Estimated build: <b>${money0(e.total[0])}–${money0(e.total[1])}</b>${care}`;
+const range = (r) => r[0] === r[1] ? money0(r[0]) : (r[0] ? money0(r[0]) + "–" : "up to ") + money0(r[1]);
+// The itemized quote as rows: package, each add-on, total, then care. Used by the
+// plan step's summary and the review brief so both show the same lines.
+function quoteRows(q) {
+  const row = (label, amt, cls = "") => `<div class="q-line ${cls}"><span>${label}</span><span class="amt">${amt}</span></div>`;
+  let h = q.pkg
+    ? row(`${esc(q.pkg.label)} package`, q.pkg.range ? range(q.pkg.range) : "Scoped on a call", "base")
+    : row("Package", "Not picked yet", "base");
+  q.lines.forEach((l) => {
+    const name = esc(l.label) + (l.dev ? ' <small class="muted">(your designer decides)</small>' : "");
+    h += row(name, l.included ? "Included" : (l.range[1] ? "+" + range(l.range) : "No extra cost"), l.included ? "inc" : "");
+  });
+  h += row("Estimated build", q.total ? range(q.total) : (q.addons[1] ? "Add-ons +" + range(q.addons) : "—"), "total");
+  h += row("Essential Care, first 30 days after handover", "Free", "care");
+  if (q.care) h += row(`Afterward, if you choose: ${esc(q.careLabel)}`, money0(q.careAnnual || q.care) + (q.careAnnual ? "/yr" : "/mo"), "care");
+  return h;
 }
 
 /* ---------- state ---------- */
@@ -46,11 +52,10 @@ const MODEL = specModel(P.key);
 const STEPS = [
   { key: "business", title: "About your business", sub: "The basics so we know who we're building for.", render: renderBusiness },
   { key: "look", title: "Your look", sub: "Upload what you have and tell us the vibe. Not sure on something? Tap “let the designer decide.”", render: renderLook },
-  { key: "spec", title: "Your page — the spec", sub: "Pick the sections and features you want. This becomes your build specification.", render: renderSpec },
-  { key: "package", title: "Package & billing", sub: "Choose your build and (optionally) an ongoing care plan.", render: renderPackage },
+  { key: "plan", title: "Build your plan", sub: "Start from a package or from Starter, then add what you need. Every item shows its price, and the summary adds it up as you go.", render: renderPlan },
   { key: "review", title: "Review your brief", sub: "Here's everything, as a spec document. Print or save a copy if you like.", render: renderReview },
   { key: "agreement", title: "Agreement", sub: "A plain-language services agreement built from your choices.", render: renderAgreement },
-  { key: "payment", title: "Deposit & care plan", sub: "Secure your spot. Card handled by Stripe — we never see the number.", render: renderPayment },
+  { key: "payment", title: "Deposit", sub: "Secure your spot. Card handled by Stripe — we never see the number.", render: renderPayment },
 ];
 
 /* ---------- boot ---------- */
@@ -99,7 +104,7 @@ function subscribeIntake() {
         const becameDeclined = prevStatus !== "declined" && intake.status === "declined";
         const becamePaid = prevPay === "unpaid" && (intake.pay_status === "deposit_paid" || intake.pay_status === "active");
         if (becameAccepted || becamePaid || becameDeclined) {
-          if (stepIndex >= 4) goStep(firstUnfinishedStep());           // waiting → advance
+          if (stepIndex >= stepAt("review")) goStep(firstUnfinishedStep());           // waiting → advance
           else if (becameAccepted) toast("Approved! Head to Review to sign & pay.", "ok");
         }
       })
@@ -179,17 +184,19 @@ async function saveDraft() {
 
 /* ---------- step routing ---------- */
 const isAccepted = () => intake.status === "accepted";
+const stepAt = (key) => STEPS.findIndex((s) => s.key === key);
 function firstUnfinishedStep() {
-  if (intake.pay_status === "deposit_paid" || intake.pay_status === "active") return 6;
-  if (intake.sign_status === "signed") return 6;
-  if (isAccepted()) return 5;                                    // approved → sign & pay
-  if (intake.status === "submitted" || intake.status === "in_review") return 4; // waiting on review
+  if (intake.pay_status === "deposit_paid" || intake.pay_status === "active") return stepAt("payment");
+  if (intake.sign_status === "signed") return stepAt("payment");
+  if (isAccepted()) return stepAt("agreement");                  // approved → sign & pay
+  if (intake.status === "submitted" || intake.status === "in_review") return stepAt("review"); // waiting on review
   return 0;
 }
 function goStep(i) {
   stepIndex = Math.max(0, Math.min(STEPS.length - 1, i));
   const s = STEPS[stepIndex];
   showView("view-wizard");
+  $("view-wizard").classList.toggle("wide", s.key === "plan");
   renderStepper();
   $("step-title").textContent = s.title;
   $("step-sub").textContent = s.sub;
@@ -532,100 +539,114 @@ async function removeAsset(id) {
 }
 
 /* ============================================================
- * STEP 3 — spec builder
+ * STEP 3 — build your plan (package, features, sections, care)
+ * Every item shows its own price, and the summary itemizes the total.
  * ============================================================ */
-function renderSpec(root) {
+function renderPlan(root) {
   const spec = intake.spec;
+  const pkg = intake.package;
+  const cyc = intake.billing_cycle || "monthly";
+  const pkgName = (PACKAGES.find((p) => p[0] === pkg) || [])[1];
+  const price = (col, key) => {
+    if (isIncluded(pkg, key)) return `<span class="price inc">In ${esc(pkgName)}</span>`;
+    if (coveredByBooking(spec, key)) return `<span class="price inc">With online booking</span>`;
+    const r = ADDON[col][key];
+    if (!r) return `<span class="price inc">Every site</span>`;
+    return r[1] ? `<span class="price">+${range(r)}</span>` : `<span class="price inc">No extra cost</span>`;
+  };
   const itemRow = (col, item, chosen) => {
     const inc = chosen.include && !chosen.dev_decides;
     return `<div class="spec-item ${!chosen.include && !chosen.dev_decides ? "off" : ""}" data-col="${col}" data-key="${item.key}">
-      <div class="top"><div class="txt"><b>${esc(item.label)}</b><p>${esc(item.help)}</p></div>
+      <div class="top"><div class="txt"><b>${esc(item.label)}</b> ${price(col, item.key)}<p>${esc(item.help)}</p></div>
         <div class="toggles">
-          <div class="tgl ${inc ? "on" : ""}" data-act="include">Include</div>
-          <div class="tgl dev ${chosen.dev_decides ? "on" : ""}" data-act="dev">Dev decides</div>
+          <button type="button" class="tgl ${inc ? "on" : ""}" data-act="include" aria-pressed="${inc}">Include</button>
+          <button type="button" class="tgl dev ${chosen.dev_decides ? "on" : ""}" data-act="dev" aria-pressed="${!!chosen.dev_decides}">Dev decides</button>
         </div></div>
-      <div class="note-wrap" ${chosen.include && !chosen.dev_decides ? "" : 'style="display:none"'}>
+      <div class="note-wrap" ${inc ? "" : 'style="display:none"'}>
         <textarea placeholder="Anything specific for this? (optional)">${esc(chosen.notes)}</textarea>
       </div></div>`;
   };
-  root.innerHTML = `
-    <div class="card">
-      <h3 style="font-family:'Rajdhani';margin-bottom:6px">Page sections</h3>
-      <p class="hint" style="margin-bottom:14px">Toggle what you want on the page. Not sure? Hit <b>Dev decides</b> and we'll recommend.</p>
-      <div id="sec-list">${MODEL.sections.map((s) => itemRow("sections", s, spec.sections[s.key] || {})).join("")}</div>
+  const q = quote(intake, P.key);
+  const short = q.total ? range(q.total) : (q.addons[1] ? "+" + range(q.addons) : "Pick a package");
+  root.innerHTML = `<div class="plan">
+    <div class="plan-main">
+      <div class="card">
+        <h3 class="card-h">1. Starting point</h3>
+        <p class="hint">Each package includes the features of the one before it. To pick features one at a time, start from Starter and add them below.</p>
+        <div class="pkgs">${PACKAGES.map(([v, lab, sub, from]) =>
+          `<button type="button" class="pkg ${pkg === v ? "sel" : ""}" data-pkg="${v}" aria-pressed="${pkg === v}"><b>${esc(lab)}</b><span class="from">${from === "—" ? "Free scoping call" : esc(from)}</span><small>${esc(sub)}</small></button>`).join("")}</div>
+      </div>
+      <div class="card">
+        <h3 class="card-h">2. Features</h3>
+        <p class="hint">Prices are on top of your package. Not sure? Hit <b>Dev decides</b> and we'll recommend.</p>
+        <div id="int-list">${MODEL.integrations.map((s) => itemRow("integrations", s, spec.integrations[s.key] || {})).join("")}</div>
+      </div>
+      <div class="card">
+        <h3 class="card-h">3. Page sections</h3>
+        <div id="sec-list">${MODEL.sections.map((s) => itemRow("sections", s, spec.sections[s.key] || {})).join("")}</div>
+      </div>
+      <div class="card">
+        <h3 class="card-h">4. Care after handover</h3>
+        <p class="hint">Your first 30 days of Essential Care are free: hosting, updates, backups and monitoring. Picking a plan here isn't a purchase. Nothing is billed for care unless you say yes in writing later.</p>
+        <div class="chips">${CARE_PLANS.map(([v, lab, sub, amt]) =>
+          `<button type="button" class="chip ${intake.care_plan === v ? "sel" : ""}" data-care="${v}"><b>${esc(lab)}</b>${amt ? ` · $${amt}/mo` : (v === "partner" ? " · custom" : "")}<small>${esc(sub)}</small></button>`).join("")}</div>
+        <div class="opt-group" style="margin-top:14px" ${["essential", "growth"].includes(intake.care_plan) ? "" : "hidden"}>
+          <div class="lbl">Billing cycle, if you go ahead</div>
+          <div class="chips">
+            <button type="button" class="chip ${cyc === "monthly" ? "sel" : ""}" data-cyc="monthly">Monthly</button>
+            <button type="button" class="chip ${cyc === "annual" ? "sel" : ""}" data-cyc="annual">Annual <small>2 months free</small></button>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h3 class="card-h">5. A few more details</h3>
+        <div class="field"><label>What should this site achieve? <span class="hint" style="display:inline">Your #1 goal</span></label>
+          <textarea id="f-goals" placeholder="e.g. Get more booked jobs / calls / online orders.">${esc(spec.goals)}</textarea></div>
+        <div class="field"><label>Must-haves</label><textarea id="f-must" placeholder="Anything that absolutely has to be there.">${esc(spec.must_haves)}</textarea></div>
+        <div class="field"><label>Please avoid</label><textarea id="f-avoid" placeholder="Colors, styles, or things you dislike.">${esc(spec.avoid)}</textarea></div>
+        <div class="field"><label>Sites you like, or want yours modeled after</label><textarea id="f-insp" placeholder="Paste any links you love or want yours to work/look like, and what you like about each.">${esc(spec.inspiration)}</textarea></div>
+      </div>
     </div>
-    <div class="card">
-      <h3 style="font-family:'Rajdhani';margin-bottom:6px">Features & integrations</h3>
-      <p class="hint" style="margin-bottom:14px">Functionality to connect.</p>
-      <div id="int-list">${MODEL.integrations.map((s) => itemRow("integrations", s, spec.integrations[s.key] || {})).join("")}</div>
-    </div>
-    <div class="card">
-      <div class="field"><label>What should this page achieve? <span class="hint" style="display:inline">— your #1 goal</span></label>
-        <textarea id="f-goals" placeholder="e.g. Get more booked jobs / calls / online orders.">${esc(spec.goals)}</textarea></div>
-      <div class="field"><label>Must-haves</label><textarea id="f-must" placeholder="Anything that absolutely has to be there.">${esc(spec.must_haves)}</textarea></div>
-      <div class="field"><label>Please avoid</label><textarea id="f-avoid" placeholder="Colors, styles, or things you dislike.">${esc(spec.avoid)}</textarea></div>
-      <div class="field"><label>Sites you like — or want yours modeled after</label><textarea id="f-insp" placeholder="Paste any links you love or want yours to work/look like, and what you like about each.">${esc(spec.inspiration)}</textarea></div>
-    </div>
-    <div class="card" style="border-color:var(--accent)">
-      <div style="font-size:1.02rem">${estimateLine()}</div>
-      <p class="muted" style="margin-top:6px">Indicative only — ${esc(P.name)} confirms your exact quote after reviewing your brief. Nothing is charged until you approve it.</p>
-    </div>`;
+    <aside class="tally" id="tally" aria-label="Your plan, itemized">
+      <button type="button" class="tally-bar" id="tally-bar" aria-expanded="false">
+        <span>Estimated build</span><b>${short}</b><span class="chev">See breakdown</span>
+      </button>
+      <div class="tally-body">
+        <h3 class="card-h">Your plan</h3>
+        ${quoteRows(q)}
+        <p class="muted" style="margin-top:12px">An estimate, not a bill. ${esc(P.name)} confirms your exact quote after reviewing your brief, and nothing is charged until you approve it.</p>
+      </div>
+    </aside>
+  </div>`;
 
+  const rerender = () => { const y = window.scrollY; const open = $("tally").classList.contains("open"); renderPlan(root); if (open) toggleTally(true); window.scrollTo(0, y); };
+  root.querySelectorAll("[data-pkg]").forEach((c) => c.onclick = () => { applyPackage(intake, P.key, c.dataset.pkg); queueSave(); rerender(); });
+  root.querySelectorAll("[data-care]").forEach((c) => c.onclick = () => { intake.care_plan = c.dataset.care; queueSave(); rerender(); });
+  root.querySelectorAll("[data-cyc]").forEach((c) => c.onclick = () => { intake.billing_cycle = c.dataset.cyc; queueSave(); rerender(); });
   root.querySelectorAll(".spec-item").forEach((el) => {
     const col = el.dataset.col, key = el.dataset.key;
     const obj = spec[col][key] || (spec[col][key] = { include: false, dev_decides: false, notes: "" });
     el.querySelector('[data-act="include"]').onclick = () => {
-      obj.include = !obj.include; if (obj.include) obj.dev_decides = false; queueSave(); renderSpec(root);
+      obj.include = !(obj.include && !obj.dev_decides); obj.dev_decides = false; queueSave(); rerender();
     };
     el.querySelector('[data-act="dev"]').onclick = () => {
-      obj.dev_decides = !obj.dev_decides; if (obj.dev_decides) obj.include = false; queueSave(); renderSpec(root);
+      obj.dev_decides = !obj.dev_decides; if (obj.dev_decides) obj.include = false; queueSave(); rerender();
     };
     const ta = el.querySelector("textarea");
     if (ta) ta.oninput = () => { obj.notes = ta.value; queueSave(); };
   });
+  const toggleTally = (open) => {
+    $("tally").classList.toggle("open", open);
+    $("tally-bar").setAttribute("aria-expanded", open);
+    $("tally-bar").querySelector(".chev").textContent = open ? "Hide" : "See breakdown";
+  };
+  $("tally-bar").onclick = () => toggleTally(!$("tally").classList.contains("open"));
   bindSpec("f-goals", "goals"); bindSpec("f-must", "must_haves");
   bindSpec("f-avoid", "avoid"); bindSpec("f-insp", "inspiration");
 }
 
 /* ============================================================
- * STEP 4 — package & billing
- * ============================================================ */
-function renderPackage(root) {
-  const cyc = intake.billing_cycle || "monthly";
-  root.innerHTML = `
-    <div class="card">
-      <div class="opt-group"><div class="lbl">Which build fits?</div>
-        <div class="chips">${PACKAGES.map(([v, lab, sub, price]) =>
-          `<div class="chip ${intake.package === v ? "sel" : ""}" data-pkg="${v}"><b>${esc(lab)}</b> · ${esc(price)}<small>${esc(sub)}</small></div>`).join("")}</div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="opt-group"><div class="lbl">Ongoing care plan</div>
-        <div class="help">Optional. Hosting, updates, backups & monitoring so it stays fast and current. Cancel anytime.</div>
-        <div class="chips">${CARE_PLANS.map(([v, lab, sub, amt]) =>
-          `<div class="chip ${intake.care_plan === v ? "sel" : ""}" data-care="${v}"><b>${esc(lab)}</b>${amt ? ` · $${amt}/mo` : (v === "partner" ? " · custom" : "")}<small>${esc(sub)}</small></div>`).join("")}</div>
-      </div>
-      <div class="opt-group" id="cycle-group" ${["essential", "growth"].includes(intake.care_plan) ? "" : 'style="display:none"'}>
-        <div class="lbl">Billing cycle</div>
-        <div class="chips">
-          <div class="chip ${cyc === "monthly" ? "sel" : ""}" data-cyc="monthly">Monthly</div>
-          <div class="chip ${cyc === "annual" ? "sel" : ""}" data-cyc="annual">Annual <small>2 months free</small></div>
-        </div>
-      </div>
-    </div>
-    <div class="card" style="border-color:var(--accent)">
-      <div style="font-size:1.05rem">${estimateLine()}</div>
-      <p class="muted" style="margin-top:6px">Indicative estimate from your selections — not a bill.</p>
-    </div>
-    <div class="banner warn">Final amounts (your exact quote / deposit) are confirmed by ${esc(P.name)} before anything is charged. You'll approve the exact numbers on the payment step.</div>`;
-
-  root.querySelectorAll("[data-pkg]").forEach((c) => c.onclick = () => { intake.package = c.dataset.pkg; queueSave(); renderPackage(root); });
-  root.querySelectorAll("[data-care]").forEach((c) => c.onclick = () => { intake.care_plan = c.dataset.care; queueSave(); renderPackage(root); });
-  root.querySelectorAll("[data-cyc]").forEach((c) => c.onclick = () => { intake.billing_cycle = c.dataset.cyc; queueSave(); renderPackage(root); });
-}
-
-/* ============================================================
- * STEP 5 — review (the spec document)
+ * STEP 4 — review (the spec document)
  * ============================================================ */
 function renderReview(root) {
   let banner = "";
@@ -659,7 +680,6 @@ function renderReview(root) {
 }
 function buildDocHtml() {
   const b = intake.brand || {}, spec = intake.spec || {};
-  const pkg = (PACKAGES.find((p) => p[0] === intake.package) || [])[1] || "—";
   const care = (CARE_PLANS.find((p) => p[0] === intake.care_plan) || [])[1] || "None";
   const designRows = Object.entries(DESIGN).map(([k, g]) => {
     const dev = (b.design_dev || {})[k];
@@ -707,31 +727,29 @@ function buildDocHtml() {
     </dl>
     ${notesCol("sections", MODEL.sections) || notesCol("integrations", MODEL.integrations) ?
       `<h3>Section notes</h3><dl>${notesCol("sections", MODEL.sections)}${notesCol("integrations", MODEL.integrations)}</dl>` : ""}
-    <h3>5 · Package & billing</h3>
-    <dl>
-      <dt>Build</dt><dd>${esc(pkg)}</dd>
-      <dt>Care plan</dt><dd>${esc(care)}${["essential", "growth"].includes(intake.care_plan) ? ` · ${esc(intake.billing_cycle || "monthly")}` : ""}</dd>
-      <dt>Estimate</dt><dd>${(() => { const e = estimate(intake); return e.total ? money0(e.total[0]) + "–" + money0(e.total[1]) + (e.care ? " + " + money0(e.careAnnual || e.care) + (e.careAnnual ? "/yr" : "/mo") + " care" : "") + " (indicative — final quote confirmed by the studio)" : "custom — scoped on a call"; })()}</dd>
-    </dl>`;
+    <h3>5 · Your plan, itemized</h3>
+    <div class="quote">${quoteRows(quote(intake, P.key))}</div>
+    <p class="muted" style="margin-top:8px">Care plan interest: ${esc(care)}${["essential", "growth"].includes(intake.care_plan) ? ` · ${esc(intake.billing_cycle || "monthly")}` : ""}. An estimate: ${esc(P.name)} confirms the final quote.</p>`;
 }
 
 /* ============================================================
- * STEP 6 — agreement (e-sign)
+ * STEP 5 — agreement (e-sign)
  * ============================================================ */
+// Kept beside the text (not in config.js) so a half-cached page can't send a new
+// version number with old terms. Must match onb-sign/index.ts; bump both together.
+const AGREEMENT_VERSION = "msa-v2";
 function buildAgreementText() {
   const pkg = (PACKAGES.find((p) => p[0] === intake.package) || [])[1] || "the agreed build";
   const careRow = CARE_PLANS.find((p) => p[0] === intake.care_plan);
   const care = careRow ? careRow[1] : "None";
   const careAmt = careRow && typeof careRow[3] === "number" && careRow[3] > 0 ? careRow[3] : null;
-  const cycle = intake.billing_cycle === "annual" ? "annually" : "monthly";
+  const annual = intake.billing_cycle === "annual";
   const careLine = intake.care_plan && intake.care_plan !== "none"
-    ? (careAmt
-        ? `${care} at $${cycle === "annually" ? careAmt * 10 : careAmt}/${cycle === "annually" ? "yr" : "mo"}, billed ${cycle}`
-        : `${care} (billed on an agreed custom retainer)`)
+    ? `${care} (${careAmt ? `$${annual ? careAmt * 10 : careAmt}/${annual ? "yr" : "mo"}` : "custom price"})`
     : "None selected";
   const today = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   return `SERVICES AGREEMENT — ${P.name} (a studio of Lost Pines Creative LLC)
-Version ${CFG.AGREEMENT_VERSION} · Prepared ${today}
+Version ${AGREEMENT_VERSION} · Prepared ${today}
 
 CLIENT: ${intake.business_name || intake.contact_name || user.email}
 CONTACT: ${intake.contact_name || ""} — ${intake.contact_email || user.email}
@@ -760,17 +778,23 @@ the Client's onboarding brief (the "Spec"), which is incorporated by reference.
 4. OWNERSHIP — YOU OWN EVERYTHING, ALWAYS. Every account created for the project is
    created in the Client's name; the Client owns those accounts and all of their
    data at all times. On full payment for the build, the Client also owns the
-   delivered work product. During any active Care plan the Studio holds admin/
-   manager access to operate and maintain the systems; on offboarding the Studio
-   transfers full ownership, removes its own access, and delivers final exports and
-   the "Your System" runbook. No hostage data, no lock-in. The Studio may display
+   delivered work product. During the free care period and any paid Care plan the
+   Studio holds admin/manager access to operate and maintain the systems; on
+   offboarding the Studio transfers full ownership, removes its own access, and
+   delivers final exports and the "Your System" runbook. No hostage data, no lock-in. The Studio may display
    non-confidential work in its portfolio unless the Client opts out in writing.
 
-5. CARE PLAN (ongoing). Selected plan: ${careLine}. Care plans are recurring and
-   continue until cancelled. Either party may cancel with notice, effective at the
-   end of the current paid period; the current period is non-refundable. Third-
-   party usage under the plan is billed at cost per §3. Plan scope is per the
-   published Care tiers; work beyond the tier is quoted as a mini-project.
+5. CARE PLAN (optional). The first 30 days of Essential Care after handover are
+   included at no charge. Growth and Partner care are not part of the free period.
+   Plan the Client is interested in afterward: ${careLine}. This is not an order,
+   and signing this agreement does not start paid care. Paid care starts only if
+   the Client agrees in writing to a plan, its price, and a start date. Without
+   that agreement, care ends after the free period, nothing is billed for care,
+   and the Studio completes the handover described in §4. Once started, a paid
+   plan renews until cancelled. Either party may cancel with notice, effective at
+   the end of the current paid period; the current period is non-refundable.
+   Third-party usage is billed at cost per §3. Plan scope is per the published
+   Care tiers; work beyond the tier is quoted as a mini-project.
 
 6. REVISIONS, CLIENT RESPONSIBILITIES & TIMELINE. Reasonable revisions within the
    agreed Spec are included. The Client agrees to provide content, approvals, and
@@ -842,7 +866,7 @@ async function signAgreement(text, name, btn) {
       headers: { "Content-Type": "application/json", apikey: CFG.SUPABASE_ANON_KEY,
         Authorization: "Bearer " + sess.session.access_token },
       body: JSON.stringify({ intake_id: intake.id, signed_name: name,
-        agreement_version: CFG.AGREEMENT_VERSION }),
+        agreement_version: AGREEMENT_VERSION }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "Couldn't record your signature.");
@@ -858,7 +882,7 @@ async function signAgreement(text, name, btn) {
 }
 
 /* ============================================================
- * STEP 7 — payment (Stripe Checkout)
+ * STEP 6 — payment (Stripe Checkout)
  * ============================================================ */
 function renderPayment(root) {
   if (intake.pay_status === "deposit_paid" || intake.pay_status === "active") {
@@ -871,8 +895,6 @@ function renderPayment(root) {
     root.innerHTML = `<div class="banner warn">Please sign the agreement first.</div>`;
     return;
   }
-  const careAmt = { essential: 99, growth: 300 }[intake.care_plan];
-  const annual = intake.billing_cycle === "annual";
   const depositLabel = intake.deposit_amount != null && Number(intake.deposit_amount) > 0
     ? "$" + Number(intake.deposit_amount).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })
     : "confirmed at checkout";
@@ -880,9 +902,9 @@ function renderPayment(root) {
     <div class="card">
       <h3 style="font-family:'Rajdhani';margin-bottom:12px">Order summary</h3>
       <div class="pay-line"><span>Project deposit <small class="muted">(applied to your total)</small></span><span class="amt" id="dep-amt">${depositLabel}</span></div>
-      ${careAmt ? `<div class="pay-line"><span>${esc((CARE_PLANS.find((c) => c[0] === intake.care_plan) || [])[1])} care · ${annual ? "annual" : "monthly"}</span><span class="amt">$${annual ? careAmt * 10 : careAmt}${annual ? "/yr" : "/mo"}</span></div>` : ""}
-      <div class="pay-line total"><span>Due today</span><span class="amt">deposit${careAmt ? " + first period" : ""}</span></div>
-      <p class="muted" style="margin-top:14px">You'll enter your card securely on Stripe's checkout, then land back here. The exact deposit amount is set by ${esc(P.name)} on your quote.</p>
+      <div class="pay-line"><span>Essential Care <small class="muted">(first 30 days after handover)</small></span><span class="amt">Free</span></div>
+      <div class="pay-line total"><span>Due today</span><span class="amt">deposit only</span></div>
+      <p class="muted" style="margin-top:14px">You'll enter your card securely on Stripe's checkout, then land back here. The exact deposit amount is set by ${esc(P.name)} on your quote. Paid care is optional and starts only if you agree to it in writing later.</p>
       <div class="error-text" id="pay-err"></div>
       <div style="text-align:right;margin-top:12px">
         <button class="btn btn-primary" id="pay-btn">Continue to secure checkout →</button>
