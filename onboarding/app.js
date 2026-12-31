@@ -35,7 +35,7 @@ function quoteRows(q) {
     h += row(name, l.included ? "Included" : (l.range[1] ? "+" + range(l.range) : "No extra cost"), l.included ? "inc" : "");
   });
   h += row("Estimated build", q.total ? range(q.total) : (q.addons[1] ? "Add-ons +" + range(q.addons) : "—"), "total");
-  h += row("Essential Care, first 30 days after launch", "Free", "care");
+  h += row("Essential Care, first 30 days after handover", "Free", "care");
   if (q.care) h += row(`Afterward, if you choose: ${esc(q.careLabel)}`, money0(q.careAnnual || q.care) + (q.careAnnual ? "/yr" : "/mo"), "care");
   return h;
 }
@@ -585,7 +585,7 @@ function renderPlan(root) {
         <div id="sec-list">${MODEL.sections.map((s) => itemRow("sections", s, spec.sections[s.key] || {})).join("")}</div>
       </div>
       <div class="card">
-        <h3 class="card-h">4. Care after launch</h3>
+        <h3 class="card-h">4. Care after handover</h3>
         <p class="hint">Your first 30 days of Essential Care are free: hosting, updates, backups and monitoring. Picking a plan here isn't a purchase. Nothing is billed for care unless you say yes in writing later.</p>
         <div class="chips">${CARE_PLANS.map(([v, lab, sub, amt]) =>
           `<button type="button" class="chip ${intake.care_plan === v ? "sel" : ""}" data-care="${v}"><b>${esc(lab)}</b>${amt ? ` · $${amt}/mo` : (v === "partner" ? " · custom" : "")}<small>${esc(sub)}</small></button>`).join("")}</div>

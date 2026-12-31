@@ -211,9 +211,11 @@ export function applyPackage(intake, product, next) {
   const spec = intake.spec;
   for (const [col, list] of [["integrations", m.integrations], ["sections", m.sections]]) {
     for (const item of list) {
+      if (!ADDON[col]?.[item.key]) continue; // base sections: every site has them
       const c = spec[col][item.key] || (spec[col][item.key] = { include: false, dev_decides: false, notes: "" });
       if (isIncluded(next, item.key)) { c.include = true; c.dev_decides = false; }
-      else if (prev && isIncluded(prev, item.key)) c.include = false;
+      // "Not sure yet" keeps what the client already picked.
+      else if (next !== "custom" && prev && isIncluded(prev, item.key)) c.include = false;
     }
   }
   intake.package = next;
