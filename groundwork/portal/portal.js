@@ -60,8 +60,20 @@ $("none-out").addEventListener("click", () => sb.auth.signOut());
 async function enterDashboard() {
   showView("view-dash");
   renderPlan();
-  await Promise.all([loadIntegrations(), loadMessages(), loadSettings(), loadServices(), loadReports(), loadActivity(), loadFiles()]);
+  await Promise.all([loadNextStep(), loadIntegrations(), loadMessages(), loadSettings(), loadServices(), loadReports(), loadActivity(), loadFiles()]);
   subscribe();
+}
+
+/* ---------- next step: once the quote is approved, the brief button leads to signing and paying ---------- */
+async function loadNextStep() {
+  if (!client.intake_id) return;
+  const { data: it } = await sb.from("onb_intakes").select("status,sign_status,pay_status").eq("id", client.intake_id).maybeSingle();
+  const due = it && it.status === "accepted" && it.pay_status === "unpaid";
+  const b = $("brief-btn");
+  b.textContent = !due ? "📋 Update your project brief"
+    : it.sign_status === "signed" ? "Pay your deposit →" : "Sign your agreement and pay your deposit →";
+  b.classList.toggle("btn-primary", !!due);
+  b.classList.toggle("btn-ghost", !due);
 }
 
 /* ---------- activity timeline (read-only) ---------- */
@@ -273,7 +285,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "gw_updates", filter: cid }, loadActivity)
     .on("postgres_changes", { event: "*", schema: "public", table: "gw_files", filter: cid }, loadFiles)
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "gw_clients", filter: "id=eq." + client.id },
-      async () => { const { data } = await sb.from("gw_clients").select("*").eq("id", client.id).single(); if (data) { client = data; renderPlan(); } })
+      async () => { const { data } = await sb.from("gw_clients").select("*").eq("id", client.id).single(); if (data) { client = data; renderPlan(); loadNextStep(); } })
     .subscribe();
 }
 function teardown() { if (channel) { sb.removeChannel(channel); channel = null; } document.title = BASE_TITLE; }
