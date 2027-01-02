@@ -13,7 +13,7 @@
  *     else          (instant from cache, refreshed quietly in the background)
  */
 
-const VERSION = 'v77';
+const VERSION = 'v78';
 const PRECACHE = `lpc-precache-${VERSION}`;
 const RUNTIME = `lpc-runtime-${VERSION}`;
 
@@ -25,6 +25,7 @@ const PRECACHE_URLS = [
   '/index.html',
   '/groundwork.html',
   '/terms.html',
+  '/service-terms.html',
   '/privacy.html',
   '/analytics.js',
   '/portal-auth.js',
